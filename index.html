@@ -108,10 +108,7 @@
         <button id="pad-disconnect" class="btn" disabled>Disconnect</button>
       </div>
       <div class="row row-check">
-        <label class="check">
-          <input type="checkbox" id="pad-any" />
-          <span>Pad not listed? Show all nearby devices</span>
-        </label>
+        <span class="help-label">Pad not listed or won't connect?</span>
         <button type="button" class="help-btn" aria-expanded="false" aria-controls="pad-help"
           aria-label="Help connecting the treadmill">?</button>
       </div>
@@ -122,9 +119,10 @@
           Airplane mode; closing the app is not enough on iOS.
         </p>
         <p>
-          Make sure the pad is switched on and nearby. If it is still missing,
-          tick "Show all nearby devices" and pick the device named FS-…
+          Make sure the pad is switched on and nearby. Still not listed? Search
+          every nearby device and pick the one named FS-…
         </p>
+        <button id="pad-connect-any" class="btn btn-search">Search all nearby devices</button>
       </div>
 
       <div class="hr-rule"></div>
@@ -137,10 +135,7 @@
         <button id="hr-disconnect" class="btn" disabled>Disconnect</button>
       </div>
       <div class="row row-check">
-        <label class="check">
-          <input type="checkbox" id="hr-any" />
-          <span>Band not listed? Show all nearby devices</span>
-        </label>
+        <span class="help-label">Band not listed or won't connect?</span>
         <button type="button" class="help-btn" aria-expanded="false" aria-controls="hr-help"
           aria-label="Help connecting a heart-rate band">?</button>
       </div>
@@ -156,6 +151,10 @@
           still holding it. Put the phone in Airplane mode; closing the app is
           not enough on iOS.
         </p>
+        <p>
+          Still not listed? Search every nearby device and pick your band.
+        </p>
+        <button id="hr-connect-any" class="btn btn-search">Search all nearby devices</button>
       </div>
 
       <div class="hr-rule"></div>

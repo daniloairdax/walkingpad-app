@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b12-layout';
+const BUILD = 'b13-help-rows';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.btn-preset')];
@@ -134,7 +134,7 @@ document.addEventListener('visibilitychange', () => {
 const BELT_CONTROLS = ['pad-start', 'pad-stop'];
 
 function renderPadConnection(connected) {
-  $('pad-any').disabled = connected;
+  $('pad-connect-any').disabled = connected;
   $('pad-monitor').disabled = connected;
   $('pad-connect').disabled = connected;
   $('pad-disconnect').disabled = !connected;
@@ -174,12 +174,15 @@ function handlePadStatus(status) {
   }
 }
 
-$('pad-connect').addEventListener('click', async () => {
+// anyDevice lists every nearby device instead of only likely pads; it is the
+// fallback offered inside the help panel.
+async function connectPadFlow(anyDevice) {
   $('pad-connect').disabled = true;
+  $('pad-connect-any').disabled = true;
   setBadge($('pad-state'), 'connecting…', 'warn');
   try {
     pad = await connectPad({
-      anyDevice: $('pad-any').checked,
+      anyDevice,
       monitorOnly: $('pad-monitor').checked,
     });
     targetSpeed = toGrid(pad.speedRange.min);
@@ -195,7 +198,10 @@ $('pad-connect').addEventListener('click', async () => {
     renderPadConnection(false);
     fail('pad', err);
   }
-});
+}
+
+$('pad-connect').addEventListener('click', () => connectPadFlow(false));
+$('pad-connect-any').addEventListener('click', () => connectPadFlow(true));
 
 $('pad-disconnect').addEventListener('click', async () => {
   try {
@@ -315,7 +321,7 @@ $('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 /* ── heart rate ───────────────────────────────────────── */
 
 function renderHrConnection(connected) {
-  $('hr-any').disabled = connected;
+  $('hr-connect-any').disabled = connected;
   $('hr-connect').disabled = connected;
   $('hr-disconnect').disabled = !connected;
   if (!connected) {
@@ -338,11 +344,12 @@ hrm.onMeasurement = (reading) => {
 
 hrm.onDisconnect = () => renderHrConnection(false);
 
-$('hr-connect').addEventListener('click', async () => {
+async function connectHrFlow(anyDevice) {
   $('hr-connect').disabled = true;
+  $('hr-connect-any').disabled = true;
   setBadge($('hr-state'), 'connecting…', 'warn');
   try {
-    const name = await hrm.connect({ anyDevice: $('hr-any').checked });
+    const name = await hrm.connect({ anyDevice });
     setBadge($('hr-state'), 'waiting for data', 'warn');
     renderHrConnection(true);
     log('hr', 'ready: ' + name);
@@ -350,7 +357,10 @@ $('hr-connect').addEventListener('click', async () => {
     renderHrConnection(false);
     fail('hr', err);
   }
-});
+}
+
+$('hr-connect').addEventListener('click', () => connectHrFlow(false));
+$('hr-connect-any').addEventListener('click', () => connectHrFlow(true));
 
 $('hr-disconnect').addEventListener('click', async () => {
   try {
