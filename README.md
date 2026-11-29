@@ -104,13 +104,37 @@ emergency stop.
 
 ## Open items
 
-- [ ] **Mute the pad's beeper.** It beeps on every action. FTMS has no sound
-      opcode — the control point covers speed, incline, resistance, power and
-      targets only — so this is not reachable through the standard profile.
-      It would have to go over the `0xfff0` vendor channel, which means first
-      capturing what the FitShow app sends when its sound setting is toggled.
-      Check the remote and the pad's own menu first; many pads mute by holding
-      a button.
+- [ ] **Mute the pad's beeper — no software route exists.** Researched and
+      verified. The beep comes from the pad's console MCU, not the BLE module
+      (FS-BT-C1 is a UART-to-BLE bridge with no buzzer), and it fires on
+      physical key presses that involve no Bluetooth at all. FTMS has no sound
+      opcode, and the official FitShow vendor protocol defines exactly four
+      commands — `0x50` SYS_INFO, `0x51` SYS_STATUS, `0x52` SYS_DATA, `0x53`
+      SYS_CONTROL — none sound-related. The FitShow app's sound settings are
+      phone-side text-to-speech only.
+
+      That research also confirmed the framing read off the wire here:
+      `02 <cmd> <data...> <xor> 03`, no length byte, and the observed
+      `02 51 00 51 03` is SYS_STATUS / STATUS_NORMAL, a 1 Hz idle heartbeat.
+
+      `FITSHOW_SYS_KEY = 0x54` appears in one community header but is never
+      referenced and its meaning is unknown. **Do not write it.** `fff2` is
+      write-without-response into a motor-controller parser with no length
+      field and no acknowledgement, so a wrong byte is accepted silently and
+      interpreted as something. If it is ever worth settling, do it
+      notify-only: subscribe to `fff1`, write nothing, press physical keys.
+
+      Remaining non-software options: a dedicated mute key on the remote
+      (documented on sibling pads from the same OEM remote family, unverified
+      on this one — press it once, never hold keys or press combinations,
+      which trigger speed ramps, remote re-pairing or belt calibration), or
+      physically damping the buzzer, which voids warranty and risks the
+      documented failure mode of killing the console.
+- [x] ~~**Reduce beeps from the app side**~~ — done. Speed writes are debounced
+      (600 ms) so a burst of taps sends one write, deduped against the last
+      target sent, and quantised to the pad's 0.1 km/h grid. The connection is
+      held open for the session with no auto-reconnect loop, since connecting
+      beeps. This cannot touch start, stop or physical-button beeps.
 - [x] ~~**Xiaomi Mi Smart Band 4C**~~ — ruled out, verified 2026-11-29. Probed
       twice, idle and with a workout active on the band: it exposes only
       `0x1800` and `0x1801`, the mandatory GAP/GATT services. `0x180D` was

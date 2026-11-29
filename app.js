@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b6-uuid-normalise';
+const BUILD = 'b7-fewer-beeps';
 
 const $ = (id) => document.getElementById(id);
 
@@ -92,6 +92,8 @@ function renderPadConnection(connected) {
   $('pad-disconnect').disabled = !connected;
   for (const id of SPEED_CONTROLS) $(id).disabled = !connected;
   if (!connected) {
+    cancelPendingSpeed();
+    lastSentSpeed = null;
     setBadge($('pad-state'), 'disconnected');
     beltRunning = false;
     for (const id of ['m-speed', 'm-dist', 'm-steps', 'm-time']) $(id).textContent = '—';
@@ -155,9 +157,11 @@ $('pad-disconnect').addEventListener('click', async () => {
 $('pad-start').addEventListener('click', async () => {
   if (!confirm('Start the belt at ' + targetSpeed.toFixed(1) + ' km/h?\n\nStand clear.')) return;
   try {
+    cancelPendingSpeed();
+    lastSentSpeed = null;
     await pad.start();
-    await pad.setSpeed(targetSpeed);
     beltRunning = true;
+    await sendTargetSpeed();
     setBadge($('pad-state'), 'belt running', 'ok');
   } catch (err) {
     fail('pad', err);
@@ -166,8 +170,10 @@ $('pad-start').addEventListener('click', async () => {
 
 $('pad-stop').addEventListener('click', async () => {
   try {
+    cancelPendingSpeed();
     await pad.stop();
     beltRunning = false;
+    lastSentSpeed = null;
     setBadge($('pad-state'), 'stopping…', 'warn');
   } catch (err) {
     fail('pad', err);
@@ -186,18 +192,45 @@ function renderSpeed() {
     : '';
 }
 
-async function nudgeSpeed(delta) {
+// The pad beeps once per accepted command, so every write we avoid is a beep
+// the user does not hear. Tapping +0.5 four times should be one write of the
+// final value, not four writes on the way there.
+const SPEED_DEBOUNCE_MS = 600;
+let speedSendTimer = null;
+let lastSentSpeed = null;
+
+function cancelPendingSpeed() {
+  if (speedSendTimer === null) return;
+  clearTimeout(speedSendTimer);
+  speedSendTimer = null;
+}
+
+async function sendTargetSpeed() {
+  speedSendTimer = null;
+  if (!pad || !pad.connected || !beltRunning) return;
+  // Re-sending a target the pad already holds buys nothing and costs a beep.
+  if (lastSentSpeed !== null && Math.abs(lastSentSpeed - targetSpeed) < 0.001) {
+    log('pad', 'target already ' + targetSpeed.toFixed(1) + ' km/h; no write sent');
+    return;
+  }
+  try {
+    await pad.setSpeed(targetSpeed);
+    lastSentSpeed = targetSpeed;
+  } catch (err) {
+    fail('pad', err);
+  }
+}
+
+function nudgeSpeed(delta) {
   targetSpeed = toGrid(targetSpeed + delta);
   renderSpeed();
   if (!beltRunning) {
     log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
     return;
   }
-  try {
-    await pad.setSpeed(targetSpeed);
-  } catch (err) {
-    fail('pad', err);
-  }
+  // Coalesce a burst of taps into a single write of the final value.
+  cancelPendingSpeed();
+  speedSendTimer = setTimeout(sendTargetSpeed, SPEED_DEBOUNCE_MS);
 }
 
 $('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
