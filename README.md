@@ -1,115 +1,119 @@
 # walkingpad-app
 
 A single static web page that talks Bluetooth LE directly to a treadmill and a
-heart-rate strap. No backend, no build step, no app store.
+heart-rate strap. No backend, no build step, no app store, no network access.
 
-Target hardware: **WP901F** treadmill (advertises as `FS-976E8E`, FitShow
-platform) and a Xiaomi wrist strap.
+**Verified working** against a **WP901F** walking pad on 2026-11-29 from Chrome
+on Windows: connect, request control, start, set speed, stop — all acknowledged
+by the pad.
+
+## The pad
+
+Read from the device itself, not from a datasheet:
+
+| | |
+|---|---|
+| Advertised name | `FS-976E8E` |
+| Manufacturer | `FITSHOW` |
+| Model (BLE module) | `FS-BT-C1` |
+| Hardware / firmware | `1.0` / `1.3.8` |
+| Services | `0x1826` FTMS, `0xfff0` vendor, `0x180a` device info, `0x1800` |
+| Speed range | **1.0 – 12.0 km/h in 0.1 steps** (from `0x2AD4`) |
+| Reports | distance, elapsed time, energy, heart rate, step count flag |
+| Accepts | speed, inclination, resistance, power targets |
+
+The decisive finding is that this pad implements **standard FTMS**
+(Fitness Machine Service, `0x1826`). That is a published Bluetooth SIG profile,
+so the driver is written from a specification and the pad acknowledges every
+command. No reverse engineering was needed.
+
+The pad also exposes a FitShow vendor channel on `0xfff0`, which emits
+`02 51 00 51 03` roughly once a second. That revealed the real vendor framing to
+be `02 <cmd> <data...> <xor> 03` — with **no length byte**, contrary to the
+initial assumption. It is not used: everything needed is available through
+FTMS, and a second control path built on reverse-engineered bytes would be a
+liability rather than a feature.
 
 ## Why a web page instead of an iOS app
 
-Publishing to the App Store needs a Mac and $99/year. The workaround is that
-Web Bluetooth lets a web page use the phone's Bluetooth radio directly.
+Publishing to the App Store needs a Mac and $99/year. Web Bluetooth lets a web
+page use the phone's Bluetooth radio directly instead.
 
-iOS Safari does **not** implement Web Bluetooth and Apple has declined to.
-Chrome and Firefox on iOS are Safari underneath, so they can't either. The
-escape hatch is a third-party browser that ships its own implementation:
-
-- **Bluefy – Web BLE Browser** — free, App Store. This is the one to use.
-- WebBLE — paid, same idea.
+iOS Safari does **not** implement Web Bluetooth, and Chrome and Firefox on iOS
+are Safari underneath, so they can't either. The escape hatch is a browser that
+ships its own implementation: **Bluefy – Web BLE Browser** (free, App Store).
 
 On Windows, Chrome and Edge support Web Bluetooth natively, so the whole app
-can be developed and tested on the PC first.
-
-## Status
-
-| Part | State |
-|---|---|
-| GATT explorer | Works. Use this first. |
-| Heart Rate Service (0x180D) client | Written to the published spec, unit-tested, untested on hardware. |
-| FTMS treadmill driver (0x1826) | Written to the published spec, unit-tested, untested on hardware. |
-| FitShow driver (fff0) | Transport likely right, **command numbers are guesses**. Listen-first. |
-| KingSmith driver (fe00) | Community protocol. Not what a FitShow pad speaks; kept as a fallback. |
-
-Nothing here has been verified against a real device yet. The unit tests check
-that the encoders and decoders are self-consistent and match the Bluetooth SIG
-specs — they cannot prove the pad accepts any of it.
+can be developed and tested on a PC.
 
 ## Running it
 
 On the PC, in Chrome or Edge:
 
 ```
-npm run serve
+npm run serve     # then open http://localhost:8080
+npm test          # protocol unit tests
 ```
 
-Then open <http://localhost:8080>. `localhost` counts as a secure origin, so
-Web Bluetooth works without certificates. Reaching this server from the phone
-over the LAN will **not** work — that is a plain `http://` origin and Web
-Bluetooth refuses it. For the phone, deploy to GitHub Pages (below).
-
-```
-npm test
-```
-
-runs the protocol unit tests.
+`localhost` is a secure origin, so Web Bluetooth works without certificates.
+Reaching this server from a phone over the LAN will **not** work — that is a
+plain `http://` origin, which Web Bluetooth refuses. For the phone, deploy to
+GitHub Pages.
 
 ## Deploying for the phone
 
-Web Bluetooth requires HTTPS. GitHub Pages is free and serves HTTPS:
-
-1. `git init && git add . && git commit -m "initial"`
-2. Create an empty GitHub repo and push to it.
+1. Create an empty GitHub repo (public — Pages on a private repo needs a paid
+   plan, and there is nothing secret here).
+2. `git remote add origin <url> && git push -u origin main`
 3. Repo → Settings → Pages → Source: `main`, folder `/ (root)`.
-4. Open the resulting `https://<user>.github.io/walkingpad-app/` **in Bluefy**.
+4. Open `https://<user>.github.io/walkingpad-app/` **in Bluefy**.
 
-The repo can be private; Pages on a private repo needs a paid plan, so use a
-public repo or accept that cost. There is nothing secret in this code.
+## Privacy
 
-## Finding out what the pad actually speaks
-
-This is the next step, and it needs the real hardware.
-
-1. Make sure the FitShow app is **fully closed** — two apps cannot hold the
-   same BLE peripheral at once.
-2. Open the page in Bluefy → **Explore** tab → *Pick device & probe*.
-3. Choose `FS-976E8E`.
-4. While the 20-second listen window runs, press buttons on the pad or its
-   remote so it emits status frames.
-5. Go to the **Log** tab → *Copy all*, and send that text back.
-
-That log gives the real service and characteristic list plus live frames,
-which is what turns the FitShow guesses into a working driver.
+The page has no backend, no analytics, no cookies and no storage, and a
+Content Security Policy with `connect-src 'none'` makes it browser-enforced
+that it cannot open a network connection at all. Bluetooth is a local radio
+link; nothing about your devices or workouts leaves the phone.
 
 ## Layout
 
 ```
 index.html          markup
 app.css             styles
-app.js              UI wiring only; no protocol logic
+app.js              UI wiring only; never builds a protocol frame
 js/log.js           in-memory session log
 js/ble.js           UUID helpers and the GATT probe
 js/heartrate.js     standard Heart Rate Service client
-js/pad/index.js     opens the chooser, detects which protocol the pad speaks
-js/pad/ftms.js      standard Fitness Machine Service driver
-js/pad/fitshow.js   FitShow vendor driver (fff0)
-js/pad/kingsmith.js KingSmith vendor driver (fe00)
+js/pad/index.js     chooser + confirms the pad speaks FTMS
+js/pad/ftms.js      Fitness Machine Service driver
 test/protocol.test.mjs
 tools/serve.mjs     local static server
 ```
 
-`app.js` never builds a frame; the drivers never touch the DOM.
+Tests marked CAPTURED use byte strings recorded from the real pad, so they are
+regression tests against hardware rather than against assumptions.
 
 ## Safety
 
-The app asks for confirmation before starting the belt and keeps Stop enabled
-whenever connected. The pad's physical remote and power switch remain the real
-emergency stop. When first testing unverified commands, stand off the belt.
+The app confirms before starting the belt and keeps Stop enabled whenever
+connected. The pad's physical remote and power switch remain the real
+emergency stop.
 
-## The Xiaomi strap
+## Open items
 
-Mi Band 2 and later keep heart rate behind Xiaomi's own authenticated service
-(`fee0`/`fee1`), which is why third-party apps can't see it. The workaround is
-the band's heart-rate broadcast mode in Zepp Life / Mi Fit, which exposes the
-standard `0x180D` service that this app reads. If the band has no such setting,
-the Explore tab will show what it does expose.
+- [ ] **Mute the pad's beeper.** It beeps on every action. FTMS has no sound
+      opcode — the control point covers speed, incline, resistance, power and
+      targets only — so this is not reachable through the standard profile.
+      It would have to go over the `0xfff0` vendor channel, which means first
+      capturing what the FitShow app sends when its sound setting is toggled.
+      Check the remote and the pad's own menu first; many pads mute by holding
+      a button.
+- [ ] **Heart-rate strap.** The Xiaomi band did not appear. Mi Band 2+ keeps
+      heart rate behind Xiaomi's authenticated service; enable heart-rate
+      broadcast in Zepp Life to expose the standard `0x180D` service. Note the
+      pad itself has a heart-rate field in its telemetry (currently `0`), so a
+      strap paired to the pad would also surface.
+- [ ] **Step count.** The pad sets the step-count feature bit, but FTMS
+      Treadmill Data has no step field; distance is the proxy. Steps may be on
+      the vendor channel.
+- [ ] Deploy to GitHub Pages and confirm the same flow works in Bluefy on iOS.

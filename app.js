@@ -3,15 +3,26 @@
 
 import { log, onLogChange, logText, logSize, clearLog } from './js/log.js';
 import { hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES } from './js/ble.js';
-import { connectPad, SPEED_MIN, SPEED_MAX } from './js/pad/index.js';
+import { connectPad } from './js/pad/index.js';
 import { HeartRateMonitor } from './js/heartrate.js';
 
 const $ = (id) => document.getElementById(id);
 
 let pad = null;
 const hrm = new HeartRateMonitor();
-let targetSpeed = 1.0;
+// Replaced by the pad's own advertised range the moment one connects.
+const DEFAULT_RANGE = { min: 1.0, max: 6.0, step: 0.1 };
+let targetSpeed = DEFAULT_RANGE.min;
 let beltRunning = false;
+
+const range = () => (pad && pad.speedRange ? pad.speedRange : DEFAULT_RANGE);
+
+/** Keeps a target on the pad's increment grid; 1.05 km/h is not a real target. */
+const toGrid = (value) => {
+  const { min, max, step } = range();
+  const snapped = Math.round(value / step) * step;
+  return Math.min(max, Math.max(min, Number(snapped.toFixed(2))));
+};
 
 const escapeHtml = (text) =>
   String(text).replace(/[&<>"']/g, (ch) => {
@@ -109,6 +120,7 @@ $('pad-connect').addEventListener('click', async () => {
   setBadge($('pad-state'), 'connecting…', 'warn');
   try {
     pad = await connectPad({ anyDevice: $('pad-any').checked });
+    targetSpeed = toGrid(pad.speedRange.min);
     pad.onStatus = handlePadStatus;
     pad.onDisconnect = () => { pad = null; renderPadConnection(false); };
     setBadge($('pad-proto'), pad.label + (pad.verified ? '' : ' · unverified'),
@@ -155,14 +167,19 @@ $('pad-stop').addEventListener('click', async () => {
 });
 
 function renderSpeed() {
+  const { min, max } = range();
   $('speed-target').textContent = targetSpeed.toFixed(1);
   const live = !!pad && pad.connected;
-  $('speed-down').disabled = !live || targetSpeed <= SPEED_MIN;
-  $('speed-up').disabled = !live || targetSpeed >= SPEED_MAX;
+  $('speed-down').disabled = !live || targetSpeed <= min;
+  $('speed-up').disabled = !live || targetSpeed >= max;
+  $('speed-range').textContent = live
+    ? 'Pad accepts ' + min.toFixed(1) + '-' + max.toFixed(1) + ' km/h' +
+      (pad.speedRangeKnown ? '' : ' (assumed)')
+    : '';
 }
 
 async function nudgeSpeed(delta) {
-  targetSpeed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, targetSpeed + delta));
+  targetSpeed = toGrid(targetSpeed + delta);
   renderSpeed();
   if (!beltRunning) {
     log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');

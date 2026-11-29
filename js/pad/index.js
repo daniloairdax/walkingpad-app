@@ -1,48 +1,32 @@
-// Treadmill connection: one chooser, then protocol detection.
+// Treadmill connection.
 //
-// Which protocol a pad speaks is a property of the pad, not of the user, so
-// it is detected rather than configured. FTMS wins when present because it is
-// the standard profile and acknowledges its commands; the vendor services are
-// fallbacks.
+// The WP901F exposes standard FTMS (0x1826) and grants control, so that is
+// the only protocol implemented. It also exposes a FitShow vendor channel on
+// fff0, but everything we need is available through the standard profile, and
+// a second control path with reverse-engineered bytes would be a liability
+// rather than a feature.
 
 import { log } from '../log.js';
 import { FtmsTreadmill, FTMS_SERVICE } from './ftms.js';
-import { FitshowTreadmill, FITSHOW_SERVICE } from './fitshow.js';
-import { KingsmithTreadmill, KINGSMITH_SERVICE } from './kingsmith.js';
-
-export { SPEED_MIN, SPEED_MAX } from './ftms.js';
 
 const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 const DEVICE_INFO_SERVICE = '0000180a-0000-1000-8000-00805f9b34fb';
 
-// Ordered by preference: standard profile first, then vendor transports.
-const DRIVERS = [
-  { uuid: FTMS_SERVICE, Driver: FtmsTreadmill },
-  { uuid: FITSHOW_SERVICE, Driver: FitshowTreadmill },
-  { uuid: KINGSMITH_SERVICE, Driver: KingsmithTreadmill },
-];
+const OPTIONAL_SERVICES = [FTMS_SERVICE, BATTERY_SERVICE, DEVICE_INFO_SERVICE];
 
-const PAD_SERVICES = DRIVERS.map((entry) => entry.uuid);
-
-const OPTIONAL_SERVICES = [...PAD_SERVICES, BATTERY_SERVICE, DEVICE_INFO_SERVICE];
-
-/**
- * A pad only appears in the chooser if it advertises a service we filter on,
- * so name prefixes are included too: FitShow pads advertise as "FS-xxxxxx"
- * and do not always put fff0 in the advertisement packet.
- */
+// A pad only appears in the chooser if it matches a filter, so the FitShow
+// name prefix is included alongside the service: not every pad puts its
+// service UUIDs in the advertisement packet.
 const FILTERS = [
-  ...PAD_SERVICES.map((uuid) => ({ services: [uuid] })),
+  { services: [FTMS_SERVICE] },
   { namePrefix: 'FS-' },
   { namePrefix: 'WP' },
-  { namePrefix: 'KS-' },
 ];
 
 /**
- * Opens the device chooser and returns an attached driver.
+ * Opens the device chooser and returns an attached, ready driver.
  * @param {{ anyDevice?: boolean }} options  anyDevice lists every nearby
- *   device, for a pad that advertises neither a known service nor a known
- *   name prefix.
+ *   device, for a pad that advertises neither the service nor a known prefix.
  */
 export async function connectPad(options = {}) {
   const request = options.anyDevice
@@ -50,7 +34,7 @@ export async function connectPad(options = {}) {
     : { filters: FILTERS, optionalServices: OPTIONAL_SERVICES };
 
   const device = await navigator.bluetooth.requestDevice(request);
-  log('pad', 'selected "' + (device.name || '(unnamed)') + '" id=' + device.id);
+  log('pad', 'selected "' + (device.name || '(unnamed)') + '"');
 
   const server = await device.gatt.connect();
 
@@ -62,18 +46,16 @@ export async function connectPad(options = {}) {
     log('pad', 'could not enumerate services', err);
   }
 
-  const match = DRIVERS.find((entry) => services.includes(entry.uuid));
-  if (!match) {
+  if (!services.includes(FTMS_SERVICE)) {
     if (device.gatt.connected) device.gatt.disconnect();
     throw new Error(
-      'No known treadmill service on "' + (device.name || 'this device') + '". ' +
-      'Services seen: ' + (services.join(', ') || 'none') + '. ' +
-      'Use the Explore tab and send the log.'
+      '"' + (device.name || 'this device') + '" does not expose the standard ' +
+      'Fitness Machine Service. Services seen: ' + (services.join(', ') || 'none') +
+      '. Use the Explore tab and send the log.'
     );
   }
 
-  const driver = new match.Driver(device, server);
-  log('pad', 'using driver: ' + driver.label + (driver.verified ? '' : ' (unverified)'));
+  const driver = new FtmsTreadmill(device, server);
   await driver.attach();
   return driver;
 }
