@@ -183,6 +183,11 @@
   </section>
 </main>
 
-<script type="module" src="app.js?b=6"></script>
+<!-- No cache-busting query here on purpose: versioning only the entry
+     module would let a fresh app.js import a stale js/*.js that lacks a
+     newly added export, breaking the page outright. Either every module
+     is versioned together or none is; the build tag in the header tells
+     you which copy you are running. -->
+<script type="module" src="app.js"></script>
 </body>
 </html>
