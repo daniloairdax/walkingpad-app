@@ -18,6 +18,16 @@ export function fullUuid(input) {
   return null;
 }
 
+/**
+ * The one canonical form for comparing UUIDs.
+ *
+ * Implementations disagree on what GATT objects report: Chrome gives the full
+ * lowercase UUID, Bluefy on iOS gives the short uppercase form ("1826"). Every
+ * comparison must go through here, or a service that is plainly present reads
+ * as missing on one platform and not the other.
+ */
+export const canonicalUuid = (uuid) => fullUuid(uuid) || String(uuid).toLowerCase();
+
 /** Collapses a Bluetooth-SIG base UUID to its 16-bit short form. */
 export function shortUuid(uuid) {
   const u = String(uuid).toLowerCase();
@@ -110,7 +120,7 @@ export async function connectAndDiscover(device, options = {}) {
       const services = await server.getPrimaryServices();
       if (!device.gatt.connected) throw new Error('link dropped during discovery');
       log('ble', 'connected on attempt ' + attempt + '; ' + services.length + ' service(s)');
-      return { server, services };
+      return { server, services, uuids: services.map((svc) => canonicalUuid(svc.uuid)) };
     } catch (err) {
       if (linkWasUp) {
         log('ble', 'attempt ' + attempt + ': device accepted the link then dropped it ' +
@@ -160,7 +170,7 @@ export async function probeDevice(device, options = {}) {
   const found = [];
 
   for (const service of services) {
-    const entry = { uuid: service.uuid, label: describeUuid(service.uuid), characteristics: [] };
+    const entry = { uuid: canonicalUuid(service.uuid), label: describeUuid(service.uuid), characteristics: [] };
     found.push(entry);
     log('probe', 'service ' + entry.label + ' (' + service.uuid + ')');
 
@@ -174,7 +184,7 @@ export async function probeDevice(device, options = {}) {
     }
 
     for (const chr of chars) {
-      const info = { uuid: chr.uuid, label: describeUuid(chr.uuid), flags: flagsOf(chr) };
+      const info = { uuid: canonicalUuid(chr.uuid), label: describeUuid(chr.uuid), flags: flagsOf(chr) };
       entry.characteristics.push(info);
 
       if (chr.properties.read) {

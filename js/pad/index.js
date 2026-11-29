@@ -39,7 +39,7 @@ export async function connectPad(options = {}) {
 
   const discovered = await connectAndDiscover(device);
   const server = discovered.server;
-  const services = discovered.services.map((svc) => svc.uuid);
+  const services = discovered.uuids;
   log('pad', 'services: ' + (services.join(', ') || 'none visible'));
 
   if (!services.includes(FTMS_SERVICE)) {

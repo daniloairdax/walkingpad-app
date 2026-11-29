@@ -8,6 +8,7 @@ import {
   parseTreadmillData, decodeFeatures, decodeSpeedRange,
 } from '../js/pad/ftms.js';
 import { parseMeasurement } from '../js/heartrate.js';
+import { canonicalUuid } from '../js/ble.js';
 
 let failures = 0;
 const check = (name, actual, expected) => {
@@ -20,6 +21,23 @@ const check = (name, actual, expected) => {
 };
 
 const view = (bytes) => new DataView(new Uint8Array(bytes).buffer);
+
+console.log();
+console.log('-- UUID normalisation across implementations --');
+// REGRESSION: Chrome reports full lowercase UUIDs; Bluefy on iOS reports the
+// short uppercase form. Comparing raw strings made the pad's own FTMS service
+// read as missing on iPhone while working fine on desktop.
+const FTMS = '00001826-0000-1000-8000-00805f9b34fb';
+check('chrome full form', canonicalUuid(FTMS), FTMS);
+check('bluefy short uppercase form', canonicalUuid('1826'), FTMS);
+check('short lowercase form', canonicalUuid('1826'), FTMS);
+check('uppercase full form', canonicalUuid(FTMS.toUpperCase()), FTMS);
+check('the two platform forms agree', canonicalUuid('1826') === canonicalUuid(FTMS), true);
+check('vendor service uppercase', canonicalUuid('FFF0'), '0000fff0-0000-1000-8000-00805f9b34fb');
+check('device info uppercase', canonicalUuid('180A'), '0000180a-0000-1000-8000-00805f9b34fb');
+// A 128-bit vendor UUID has no short form and must survive untouched.
+check('128-bit vendor uuid', canonicalUuid('6E400001-B5A3-F393-E0A9-E50E24DCCA9E'),
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e');
 const fromHex = (text) => view(text.trim().split(/\s+/).map((b) => parseInt(b, 16)));
 
 console.log('\n-- CAPTURED: Fitness Machine Feature 0x2ACC --');

@@ -4,6 +4,7 @@
 import { log, onLogChange, logText, logSize, clearLog } from './js/log.js';
 import {
   hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES, shortUuid,
+  canonicalUuid,
 } from './js/ble.js';
 import { connectPad } from './js/pad/index.js';
 import { HeartRateMonitor } from './js/heartrate.js';
@@ -312,7 +313,7 @@ $('explore-run').addEventListener('click', async () => {
     // An absent service is a finding, not a non-event: without saying so, a
     // short result looks like a failed probe rather than a definite "this
     // device does not offer that".
-    const found = new Set(report.services.map((svc) => svc.uuid));
+    const found = new Set(report.services.map((svc) => canonicalUuid(svc.uuid)));
     const absent = parsed.uuids.filter((uuid) => !found.has(uuid)).map(shortUuid);
     if (absent.length) {
       log('probe', 'probed for and CONFIRMED ABSENT: ' + absent.join(', '));
