@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b10-hr-connect';
+const BUILD = 'b11-landscape';
 
 const $ = (id) => document.getElementById(id);
 
@@ -128,6 +128,7 @@ document.addEventListener('visibilitychange', () => {
 const SPEED_CONTROLS = ['pad-start', 'pad-stop', 'speed-up', 'speed-down'];
 
 function renderPadConnection(connected) {
+  $('pad-card').classList.toggle('is-connected', connected);
   $('pad-any').disabled = connected;
   $('pad-monitor').disabled = connected;
   $('pad-connect').disabled = connected;
@@ -180,7 +181,7 @@ $('pad-connect').addEventListener('click', async () => {
     targetSpeed = toGrid(pad.speedRange.min);
     pad.onStatus = handlePadStatus;
     pad.onDisconnect = () => { pad = null; renderPadConnection(false); };
-    setBadge($('pad-proto'), pad.label + (pad.verified ? '' : ' · unverified'),
+    setBadge($('pad-proto'), pad.label + (pad.monitorOnly ? ' · quiet' : '') + (pad.verified ? '' : ' · unverified'),
       pad.verified ? 'ok' : 'warn');
     setBadge($('pad-state'), 'idle', 'ok');
     renderPadConnection(true);
@@ -287,6 +288,7 @@ $('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 /* ── heart rate ───────────────────────────────────────── */
 
 function renderHrConnection(connected) {
+  $('hr-card').classList.toggle('is-connected', connected);
   $('hr-any').disabled = connected;
   $('hr-connect').disabled = connected;
   $('hr-disconnect').disabled = !connected;
