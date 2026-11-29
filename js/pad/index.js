@@ -52,6 +52,6 @@ export async function connectPad(options = {}) {
   }
 
   const driver = new FtmsTreadmill(device, server);
-  await driver.attach();
+  await driver.attach({ monitorOnly: options.monitorOnly });
   return driver;
 }

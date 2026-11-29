@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b8-wake-lock';
+const BUILD = 'b9-quiet-mode';
 
 const $ = (id) => document.getElementById(id);
 
@@ -129,9 +129,11 @@ const SPEED_CONTROLS = ['pad-start', 'pad-stop', 'speed-up', 'speed-down'];
 
 function renderPadConnection(connected) {
   $('pad-any').disabled = connected;
+  $('pad-monitor').disabled = connected;
   $('pad-connect').disabled = connected;
   $('pad-disconnect').disabled = !connected;
-  for (const id of SPEED_CONTROLS) $(id).disabled = !connected;
+  const controllable = connected && !!pad && pad.hasControl;
+  for (const id of SPEED_CONTROLS) $(id).disabled = !controllable;
   if (!connected) {
     cancelPendingSpeed();
     releaseWakeLock();
@@ -171,7 +173,10 @@ $('pad-connect').addEventListener('click', async () => {
   $('pad-connect').disabled = true;
   setBadge($('pad-state'), 'connecting…', 'warn');
   try {
-    pad = await connectPad({ anyDevice: $('pad-any').checked });
+    pad = await connectPad({
+      anyDevice: $('pad-any').checked,
+      monitorOnly: $('pad-monitor').checked,
+    });
     targetSpeed = toGrid(pad.speedRange.min);
     pad.onStatus = handlePadStatus;
     pad.onDisconnect = () => { pad = null; renderPadConnection(false); };

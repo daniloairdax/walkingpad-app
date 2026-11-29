@@ -159,6 +159,7 @@ export class FtmsTreadmill {
     this.controlChar = null;
     this.statusChar = null;
     this.hasControl = false;
+    this.monitorOnly = false;
     this.features = null;
     this.speedRange = { ...FALLBACK_SPEED_RANGE };
     this.speedRangeKnown = false;
@@ -177,7 +178,14 @@ export class FtmsTreadmill {
     return !!(this.device && this.device.gatt && this.device.gatt.connected);
   }
 
-  async attach() {
+  /**
+   * @param {{ monitorOnly?: boolean }} options  monitorOnly subscribes to
+   *   telemetry but never writes to the control point. The pad beeps on each
+   *   accepted command, so not claiming control is one beep fewer when you
+   *   only want to watch the numbers and drive from the pad's own remote.
+   */
+  async attach(options = {}) {
+    this.monitorOnly = !!options.monitorOnly;
     this.device.addEventListener('gattserverdisconnected', this._onGattLost);
     const service = await this.server.getPrimaryService(FTMS_SERVICE);
 
@@ -194,6 +202,13 @@ export class FtmsTreadmill {
       await this.statusChar.startNotifications();
     } catch {
       log('pad', 'machine status unavailable (not fatal)');
+    }
+
+    if (this.monitorOnly) {
+      log('pad', 'monitor-only: telemetry subscribed, control point untouched');
+      this.controlChar = null;
+      this.hasControl = false;
+      return;
     }
 
     // Control is optional: a read-only pad still reports telemetry.
