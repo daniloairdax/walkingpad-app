@@ -95,8 +95,10 @@ export class HeartRateMonitor {
       if (this.device.gatt.connected) this.device.gatt.disconnect();
       throw new Error(
         '"' + (this.device.name || 'That device') + '" is not exposing the standard ' +
-        'Heart Rate Service. If it is a Mi Band, turn on heart-rate broadcast in ' +
-        'Zepp Life first. Use the Explore tab to see what it does expose.'
+        'Heart Rate Service (0x180D). If it is a fitness band, look for a ' +
+        'heart-rate broadcast setting in its own app (Zepp Life, or Mi Fitness on ' +
+        'newer Xiaomi models) and turn that on first. Some bands never expose it ' +
+        'at all. Use the Explore tab to see what this device does expose.'
       );
     }
 

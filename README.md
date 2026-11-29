@@ -108,11 +108,20 @@ emergency stop.
       capturing what the FitShow app sends when its sound setting is toggled.
       Check the remote and the pad's own menu first; many pads mute by holding
       a button.
-- [ ] **Heart-rate strap.** The Xiaomi band did not appear. Mi Band 2+ keeps
-      heart rate behind Xiaomi's authenticated service; enable heart-rate
-      broadcast in Zepp Life to expose the standard `0x180D` service. Note the
-      pad itself has a heart-rate field in its telemetry (currently `0`), so a
-      strap paired to the pad would also surface.
+- [x] ~~**Xiaomi Mi Smart Band 4C**~~ — ruled out, verified 2026-11-29. Probed
+      twice, idle and with a workout active on the band: it exposes only
+      `0x1800` and `0x1801`, the mandatory GAP/GATT services. `0x180D` was
+      explicitly probed and is absent, as are `0x180F` battery and the Huami
+      `fee0`/`fee1` services. The 4C is a Redmi rebrand outside the Huami
+      lineage, so the community key-extraction work for Mi Band 2-6 does not
+      apply. It is built to talk to Mi Fitness and nothing else. Mi Fitness
+      "sync" transfers stored history, not live data, and Apple Health is not
+      readable from a web page, so there is no route to live heart rate.
+- [ ] **Heart-rate source.** Use any standard BLE strap (approx EUR 20-30,
+      e.g. Coospo or Magene): `js/heartrate.js` already implements `0x180D`
+      and needs no changes. Alternatively pair a strap to the pad itself — the
+      pad carries a heart-rate field in its FTMS telemetry (currently `0`),
+      which the app already reads and displays.
 - [ ] **Step count.** The pad sets the step-count feature bit, but FTMS
       Treadmill Data has no step field; distance is the proxy. Steps may be on
       the vendor channel.
