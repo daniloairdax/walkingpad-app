@@ -3,6 +3,9 @@
 A single static web page that talks Bluetooth LE directly to a treadmill and a
 heart-rate strap. No backend, no build step, no app store, no network access.
 
+Live: <https://daniloairdax.github.io/walkingpad-app/> — open it in **Bluefy**
+on iOS, or in Chrome/Edge on a desktop. Safari cannot do Bluetooth.
+
 **Verified working** against a **WP901F** walking pad on 2026-11-29 from Chrome
 on Windows: connect, request control, start, set speed, stop — all acknowledged
 by the pad.
