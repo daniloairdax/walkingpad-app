@@ -18,17 +18,6 @@
 </head>
 <body>
 
-<!-- Shown only on a phone held upright. A web page cannot lock rotation on
-     iOS, so this is how landscape is made mandatory. The app stays mounted
-     underneath, so Bluetooth sessions survive rotating mid-walk. -->
-<div id="rotate-overlay" class="rotate-overlay" role="alert">
-  <div class="rotate-phone" aria-hidden="true"></div>
-  <h2>Turn your phone sideways</h2>
-  <p>WalkingPad Console runs in landscape.</p>
-  <p class="hint">Screen not rotating? Open Control Center and turn off
-    Portrait Orientation Lock.</p>
-</div>
-
 <header class="topbar">
   <h1>WalkingPad Console</h1>
   <span id="build-tag" class="build-tag"></span>
@@ -54,13 +43,14 @@
       </p>
     </div>
 
-    <div id="pad-card" class="card">
+    <div class="card">
       <div class="card-head">
         <h2>Treadmill</h2>
-        <div class="badges">
-          <span id="pad-proto" class="badge">protocol unknown</span>
-          <span id="pad-state" class="badge">disconnected</span>
-        </div>
+        <span id="pad-state" class="badge">disconnected</span>
+      </div>
+
+      <div class="proto-line">
+        <span id="pad-proto" class="badge">protocol unknown</span>
       </div>
 
       <div class="metrics">
@@ -75,14 +65,14 @@
         <button id="pad-disconnect" class="btn" disabled>Disconnect</button>
       </div>
 
-      <div class="row row-setup">
+      <div class="row">
         <label class="check">
           <input type="checkbox" id="pad-any" />
           <span>Pad not listed? Show all nearby devices</span>
         </label>
       </div>
 
-      <div class="row row-setup">
+      <div class="row">
         <label class="check">
           <input type="checkbox" id="pad-monitor" />
           <span>Quiet mode: watch stats only, never send commands</span>
@@ -96,22 +86,20 @@
         physical remote within reach — it is your real stop button.
       </p>
 
-      <div class="belt-controls">
-        <div class="row row-belt">
-          <button id="pad-start" class="btn btn-go" disabled>Start belt</button>
-          <button id="pad-stop" class="btn btn-stop" disabled>Stop belt</button>
-        </div>
+      <div class="row">
+        <button id="pad-start" class="btn btn-go" disabled>Start belt</button>
+        <button id="pad-stop" class="btn btn-stop" disabled>Stop belt</button>
+      </div>
 
-        <div class="row row-speed">
-          <button id="speed-down" class="btn btn-step" disabled>&minus;0.5</button>
-          <output id="speed-target" class="speed-readout">1.0</output>
-          <button id="speed-up" class="btn btn-step" disabled>+0.5</button>
-        </div>
+      <div class="row row-speed">
+        <button id="speed-down" class="btn btn-step" disabled>&minus;0.5</button>
+        <output id="speed-target" class="speed-readout">1.0</output>
+        <button id="speed-up" class="btn btn-step" disabled>+0.5</button>
       </div>
       <p class="hint">Target speed, km/h. Sent only while the belt is running.<br><span id="speed-range"></span></p>
     </div>
 
-    <div id="hr-card" class="card">
+    <div class="card">
       <div class="card-head">
         <h2>Heart rate</h2>
         <span id="hr-state" class="badge">disconnected</span>
@@ -128,25 +116,28 @@
         <button id="hr-disconnect" class="btn" disabled>Disconnect</button>
       </div>
 
-      <div class="row row-setup">
+      <div class="row">
         <label class="check">
           <input type="checkbox" id="hr-any" />
           <span>Band not listed? Show all nearby devices</span>
         </label>
       </div>
 
-      <details class="note row-setup">
-        <summary>Band won't appear or keeps dropping?</summary>
+      <details class="note">
+        <summary>Xiaomi band won't appear?</summary>
         <p>
-          Fitness bands only expose standard heart rate while their heart-rate
-          broadcast or sharing mode is on. Turn it on in the band's own app
-          (Mi Fitness for current Xiaomi bands, Zepp Life for older Mi Bands)
-          or on the band itself. Some bands only broadcast during a workout.
+          Mi Band 2+ hides heart rate behind Xiaomi's own pairing, so only the
+          Zepp Life / Mi Fit app can read it normally. Turn on the band's
+          heart-rate <em>broadcast</em> mode first:
+        </p>
+        <p class="mono">
+          Zepp Life → Profile → your band → Heart rate broadcast / Discover
         </p>
         <p>
-          If the band connects and then drops at once, your phone is probably
-          still holding it. Put the phone in Airplane mode; closing the app is
-          not enough on iOS.
+          That exposes the standard Heart Rate Service (0x180D), which this page
+          can read. The band must not be actively connected to Zepp Life at the
+          same time. If there is no such menu item, use the
+          <strong>Explore</strong> tab and send me what it reports.
         </p>
       </details>
     </div>
