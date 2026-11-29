@@ -12,9 +12,10 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b10-hr-connect';
+const BUILD = 'b12-layout';
 
 const $ = (id) => document.getElementById(id);
+const presetButtons = [...document.querySelectorAll('.btn-preset')];
 
 let pad = null;
 const hrm = new HeartRateMonitor();
@@ -24,6 +25,11 @@ let targetSpeed = DEFAULT_RANGE.min;
 let beltRunning = false;
 
 const range = () => (pad && pad.speedRange ? pad.speedRange : DEFAULT_RANGE);
+
+// The single answer to "may the app command the pad right now?". Every
+// control button and every write goes through this; connected alone is not
+// enough, because Quiet mode connects without claiming control.
+const canControl = () => !!pad && pad.connected && pad.hasControl;
 
 /** Keeps a target on the pad's increment grid; 1.05 km/h is not a real target. */
 const toGrid = (value) => {
@@ -125,15 +131,14 @@ document.addEventListener('visibilitychange', () => {
 
 /* ── treadmill ────────────────────────────────────────── */
 
-const SPEED_CONTROLS = ['pad-start', 'pad-stop', 'speed-up', 'speed-down'];
+const BELT_CONTROLS = ['pad-start', 'pad-stop'];
 
 function renderPadConnection(connected) {
   $('pad-any').disabled = connected;
   $('pad-monitor').disabled = connected;
   $('pad-connect').disabled = connected;
   $('pad-disconnect').disabled = !connected;
-  const controllable = connected && !!pad && pad.hasControl;
-  for (const id of SPEED_CONTROLS) $(id).disabled = !controllable;
+  for (const id of BELT_CONTROLS) $(id).disabled = !canControl();
   if (!connected) {
     cancelPendingSpeed();
     releaseWakeLock();
@@ -230,10 +235,16 @@ $('pad-stop').addEventListener('click', async () => {
 
 function renderSpeed() {
   const { min, max } = range();
-  $('speed-target').textContent = targetSpeed.toFixed(1);
   const live = !!pad && pad.connected;
-  $('speed-down').disabled = !live || targetSpeed <= min;
-  $('speed-up').disabled = !live || targetSpeed >= max;
+  const control = canControl();
+  $('speed-target').textContent = targetSpeed.toFixed(1);
+  $('speed-down').disabled = !control || targetSpeed <= min;
+  $('speed-up').disabled = !control || targetSpeed >= max;
+  for (const btn of presetButtons) {
+    const preset = Number(btn.dataset.speed);
+    btn.disabled = !control || preset < min || preset > max;
+    btn.classList.toggle('is-active', Math.abs(preset - targetSpeed) < 0.001);
+  }
   $('speed-range').textContent = live
     ? 'Pad accepts ' + min.toFixed(1) + '-' + max.toFixed(1) + ' km/h' +
       (pad.speedRangeKnown ? '' : ' (assumed)')
@@ -255,7 +266,7 @@ function cancelPendingSpeed() {
 
 async function sendTargetSpeed() {
   speedSendTimer = null;
-  if (!pad || !pad.connected || !beltRunning) return;
+  if (!canControl() || !beltRunning) return;
   // Re-sending a target the pad already holds buys nothing and costs a beep.
   if (lastSentSpeed !== null && Math.abs(lastSentSpeed - targetSpeed) < 0.001) {
     log('pad', 'target already ' + targetSpeed.toFixed(1) + ' km/h; no write sent');
@@ -282,6 +293,23 @@ function nudgeSpeed(delta) {
 }
 
 $('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
+
+// One deliberate tap is one write, so presets skip the debounce; the dedupe
+// in sendTargetSpeed still drops a preset the pad already holds.
+function choosePreset(kmh) {
+  cancelPendingSpeed();
+  targetSpeed = toGrid(kmh);
+  renderSpeed();
+  if (!beltRunning) {
+    log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
+    return;
+  }
+  sendTargetSpeed();
+}
+
+for (const btn of presetButtons) {
+  btn.addEventListener('click', () => choosePreset(Number(btn.dataset.speed)));
+}
 $('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 
 /* ── heart rate ───────────────────────────────────────── */
@@ -413,6 +441,17 @@ $('explore-run').addEventListener('click', async () => {
     btn.textContent = 'Pick device & probe';
   }
 });
+
+/* ── help toggles ─────────────────────────────────────── */
+
+for (const btn of document.querySelectorAll('.help-btn')) {
+  btn.addEventListener('click', () => {
+    const panel = $(btn.getAttribute('aria-controls'));
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    btn.setAttribute('aria-expanded', String(opening));
+  });
+}
 
 /* ── log tab ──────────────────────────────────────────── */
 
