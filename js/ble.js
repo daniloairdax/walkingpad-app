@@ -94,17 +94,29 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export async function connectAndDiscover(device, options = {}) {
   const attempts = options.attempts || 3;
-  const delayMs = options.delayMs || 800;
+  const delayMs = options.delayMs || 1500;
   let lastError = null;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let linkWasUp = false;
     try {
       const server = await device.gatt.connect();
+      // Distinguishing "never got in" from "got in, then thrown out" matters:
+      // the first suggests range or a busy peripheral, the second suggests the
+      // device is rejecting an unbonded or unauthenticated central.
+      linkWasUp = device.gatt.connected;
+      log('ble', 'attempt ' + attempt + ': connect() resolved, link ' +
+        (linkWasUp ? 'UP' : 'already down') + '; discovering services');
       const services = await server.getPrimaryServices();
       if (!device.gatt.connected) throw new Error('link dropped during discovery');
       log('ble', 'connected on attempt ' + attempt + '; ' + services.length + ' service(s)');
       return { server, services };
     } catch (err) {
+      if (linkWasUp) {
+        log('ble', 'attempt ' + attempt + ': device accepted the link then dropped it ' +
+          '(typical of a peripheral refusing an unbonded central, or one already ' +
+          'held by another host)');
+      }
       lastError = err;
       log('ble', 'attempt ' + attempt + '/' + attempts + ' failed: ' + (err.message || err));
       try { if (device.gatt.connected) device.gatt.disconnect(); } catch { /* ignore */ }
