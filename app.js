@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b7-fewer-beeps';
+const BUILD = 'b8-wake-lock';
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,6 +82,47 @@ if (hasWebBluetooth()) {
   log('env', 'build ' + BUILD + '; navigator.bluetooth MISSING; ua=' + navigator.userAgent);
 }
 
+/* ── screen wake lock ─────────────────────────────────── */
+
+// A walk lasts far longer than the screen timeout. When the phone sleeps the
+// stats are invisible and the page can be suspended, which drops the GATT
+// link - and reconnecting makes the pad beep. Held only while connected, so
+// the screen is never pinned on for no reason.
+let wakeLock = null;
+
+async function acquireWakeLock() {
+  if (!('wakeLock' in navigator)) {
+    log('ui', 'screen wake lock unsupported here; the screen may sleep mid-walk');
+    return;
+  }
+  if (wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null;
+      log('ui', 'screen wake lock released');
+    });
+    log('ui', 'screen wake lock active');
+  } catch (err) {
+    // Refusal is normal when the page is backgrounded or the battery is low.
+    log('ui', 'screen wake lock refused', err);
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) return;
+  const held = wakeLock;
+  wakeLock = null;
+  try { await held.release(); } catch { /* already gone */ }
+}
+
+// A wake lock is dropped whenever the page is hidden, so it has to be retaken
+// on return rather than assumed to survive.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (pad && pad.connected) acquireWakeLock();
+});
+
 /* ── treadmill ────────────────────────────────────────── */
 
 const SPEED_CONTROLS = ['pad-start', 'pad-stop', 'speed-up', 'speed-down'];
@@ -93,6 +134,7 @@ function renderPadConnection(connected) {
   for (const id of SPEED_CONTROLS) $(id).disabled = !connected;
   if (!connected) {
     cancelPendingSpeed();
+    releaseWakeLock();
     lastSentSpeed = null;
     setBadge($('pad-state'), 'disconnected');
     beltRunning = false;
@@ -137,6 +179,7 @@ $('pad-connect').addEventListener('click', async () => {
       pad.verified ? 'ok' : 'warn');
     setBadge($('pad-state'), 'idle', 'ok');
     renderPadConnection(true);
+    acquireWakeLock();
   } catch (err) {
     pad = null;
     renderPadConnection(false);
