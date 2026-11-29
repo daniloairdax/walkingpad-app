@@ -124,12 +124,14 @@ emergency stop.
       interpreted as something. If it is ever worth settling, do it
       notify-only: subscribe to `fff1`, write nothing, press physical keys.
 
-      Remaining non-software options: a dedicated mute key on the remote
-      (documented on sibling pads from the same OEM remote family, unverified
-      on this one — press it once, never hold keys or press combinations,
-      which trigger speed ramps, remote re-pairing or belt calibration), or
-      physically damping the buzzer, which voids warranty and risks the
-      documented failure mode of killing the console.
+      **The remote has no mute key either** (checked on the unit, 2026-11-29),
+      so this pad has no mute function at all. The only remaining reduction
+      is external damping: press silicone earplug putty or Blu-Tack flat over
+      the buzzer's dedicated sound hole, optionally with a felt pad on top.
+      Never cover a vent grille: on at least one sibling pad the beep exits
+      through the motor cooling vents. Opening the casing to remove the
+      piezo voids the warranty and has documented failures, including a dead
+      console.
 - [x] ~~**Reduce beeps from the app side**~~ — done. Speed writes are debounced
       (600 ms) so a burst of taps sends one write, deduped against the last
       target sent, and quantised to the pad's 0.1 km/h grid. The connection is
