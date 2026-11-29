@@ -7,6 +7,7 @@
 // rather than a feature.
 
 import { log } from '../log.js';
+import { connectAndDiscover } from '../ble.js';
 import { FtmsTreadmill, FTMS_SERVICE } from './ftms.js';
 
 const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
@@ -36,15 +37,10 @@ export async function connectPad(options = {}) {
   const device = await navigator.bluetooth.requestDevice(request);
   log('pad', 'selected "' + (device.name || '(unnamed)') + '"');
 
-  const server = await device.gatt.connect();
-
-  let services = [];
-  try {
-    services = (await server.getPrimaryServices()).map((s) => s.uuid);
-    log('pad', 'services: ' + (services.join(', ') || 'none visible'));
-  } catch (err) {
-    log('pad', 'could not enumerate services', err);
-  }
+  const discovered = await connectAndDiscover(device);
+  const server = discovered.server;
+  const services = discovered.services.map((svc) => svc.uuid);
+  log('pad', 'services: ' + (services.join(', ') || 'none visible'));
 
   if (!services.includes(FTMS_SERVICE)) {
     if (device.gatt.connected) device.gatt.disconnect();

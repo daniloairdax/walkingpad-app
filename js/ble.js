@@ -81,6 +81,46 @@ export function parseCandidates(text) {
   return { uuids: [...uuids], invalid };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Connects and discovers services, retrying the pair together.
+ *
+ * Some peripherals - Xiaomi bands notably - accept the link and then drop it
+ * before service discovery completes, usually because they are being pulled
+ * back by their own phone app. Retrying the connect alone is not enough: the
+ * link can be up when connect() resolves and gone a moment later, so the
+ * discovery has to be inside the retried unit.
+ */
+export async function connectAndDiscover(device, options = {}) {
+  const attempts = options.attempts || 3;
+  const delayMs = options.delayMs || 800;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const server = await device.gatt.connect();
+      const services = await server.getPrimaryServices();
+      if (!device.gatt.connected) throw new Error('link dropped during discovery');
+      log('ble', 'connected on attempt ' + attempt + '; ' + services.length + ' service(s)');
+      return { server, services };
+    } catch (err) {
+      lastError = err;
+      log('ble', 'attempt ' + attempt + '/' + attempts + ' failed: ' + (err.message || err));
+      try { if (device.gatt.connected) device.gatt.disconnect(); } catch { /* ignore */ }
+      if (attempt < attempts) await sleep(delayMs);
+    }
+  }
+
+  const detail = lastError && /disconnect|dropped/i.test(String(lastError.message || lastError))
+    ? ' The device accepted the connection then dropped it. It is most likely ' +
+      'still held by its own phone app. Close that app, or switch Bluetooth ' +
+      'off on the phone, and try again.'
+    : '';
+  throw new Error('Could not read services from "' + (device.name || 'device') + '" after ' +
+    attempts + ' attempts.' + detail);
+}
+
 const flagsOf = (chr) =>
   Object.entries({
     read: chr.properties.read,
@@ -101,14 +141,7 @@ export async function probeDevice(device, options = {}) {
   const onPacket = options.onPacket;
 
   log('probe', 'connecting to "' + (device.name || '(unnamed)') + '" id=' + device.id);
-  const server = await device.gatt.connect();
-
-  let services = [];
-  try {
-    services = await server.getPrimaryServices();
-  } catch (err) {
-    log('probe', 'getPrimaryServices failed', err);
-  }
+  const { services } = await connectAndDiscover(device);
   log('probe', services.length + ' service(s) visible');
 
   const subscriptions = [];
