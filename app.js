@@ -9,6 +9,11 @@ import {
 import { connectPad } from './js/pad/index.js';
 import { HeartRateMonitor } from './js/heartrate.js';
 
+// Bump on every deploy. GitHub Pages caches for several minutes, so without a
+// visible marker there is no way to tell a failed fix from a stale copy - which
+// has already cost one debugging round trip.
+const BUILD = 'b6-uuid-normalise';
+
 const $ = (id) => document.getElementById(id);
 
 let pad = null;
@@ -67,14 +72,14 @@ function fail(scope, err) {
 
 if (hasWebBluetooth()) {
   setBadge($('env-badge'), 'Web BLE ready', 'ok');
-  log('env', 'navigator.bluetooth present; ua=' + navigator.userAgent);
+  log('env', 'build ' + BUILD + '; navigator.bluetooth present; ua=' + navigator.userAgent);
 } else {
   setBadge($('env-badge'), 'no Web BLE', 'err');
   $('env-warning').hidden = false;
   for (const btn of document.querySelectorAll('.btn')) btn.disabled = true;
   $('log-copy').disabled = false;
   $('log-clear').disabled = false;
-  log('env', 'navigator.bluetooth MISSING; ua=' + navigator.userAgent);
+  log('env', 'build ' + BUILD + '; navigator.bluetooth MISSING; ua=' + navigator.userAgent);
 }
 
 /* ── treadmill ────────────────────────────────────────── */
@@ -358,6 +363,7 @@ $('log-copy').addEventListener('click', async () => {
 
 /* ── init ─────────────────────────────────────────────── */
 
+$('build-tag').textContent = BUILD;
 renderPadConnection(false);
 renderHrConnection(false);
 log('ui', 'ready');

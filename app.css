@@ -218,3 +218,5 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 }
 
 .proto-line { margin-bottom: 12px; }
+
+.build-tag { margin-left: auto; font: 10px/1 var(--mono); color: var(--muted); opacity: 0.7; }
