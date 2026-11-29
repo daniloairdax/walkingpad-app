@@ -1,0 +1,332 @@
+// UI wiring. All Bluetooth behaviour lives in js/*; this file only reacts to
+// taps and renders state.
+
+import { log, onLogChange, logText, logSize, clearLog } from './js/log.js';
+import { hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES } from './js/ble.js';
+import { connectPad, SPEED_MIN, SPEED_MAX } from './js/pad/index.js';
+import { HeartRateMonitor } from './js/heartrate.js';
+
+const $ = (id) => document.getElementById(id);
+
+let pad = null;
+const hrm = new HeartRateMonitor();
+let targetSpeed = 1.0;
+let beltRunning = false;
+
+const escapeHtml = (text) =>
+  String(text).replace(/[&<>"']/g, (ch) => {
+    if (ch === '&') return '&amp;';
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    if (ch === '"') return '&quot;';
+    return '&#39;';
+  });
+
+/* ── chrome ───────────────────────────────────────────── */
+
+for (const tab of document.querySelectorAll('.tab')) {
+  tab.addEventListener('click', () => {
+    const name = tab.dataset.tab;
+    for (const t of document.querySelectorAll('.tab')) t.classList.toggle('is-active', t === tab);
+    for (const p of document.querySelectorAll('.panel')) {
+      p.classList.toggle('is-active', p.dataset.panel === name);
+    }
+  });
+}
+
+function setBadge(el, text, kind) {
+  el.textContent = text;
+  el.className = 'badge' + (kind ? ' badge-' + kind : '');
+}
+
+function fail(scope, err) {
+  // A dismissed device chooser is a normal outcome, not an error worth shouting about.
+  if (err && err.name === 'NotFoundError') {
+    log(scope, 'device chooser dismissed');
+    return;
+  }
+  log(scope, 'ERROR', err);
+  alert(scope + ': ' + (err && err.message ? err.message : String(err)));
+}
+
+/* ── environment check ────────────────────────────────── */
+
+if (hasWebBluetooth()) {
+  setBadge($('env-badge'), 'Web BLE ready', 'ok');
+  log('env', 'navigator.bluetooth present; ua=' + navigator.userAgent);
+} else {
+  setBadge($('env-badge'), 'no Web BLE', 'err');
+  $('env-warning').hidden = false;
+  for (const btn of document.querySelectorAll('.btn')) btn.disabled = true;
+  $('log-copy').disabled = false;
+  $('log-clear').disabled = false;
+  log('env', 'navigator.bluetooth MISSING; ua=' + navigator.userAgent);
+}
+
+/* ── treadmill ────────────────────────────────────────── */
+
+const SPEED_CONTROLS = ['pad-start', 'pad-stop', 'speed-up', 'speed-down'];
+
+function renderPadConnection(connected) {
+  $('pad-any').disabled = connected;
+  $('pad-connect').disabled = connected;
+  $('pad-disconnect').disabled = !connected;
+  for (const id of SPEED_CONTROLS) $(id).disabled = !connected;
+  if (!connected) {
+    setBadge($('pad-state'), 'disconnected');
+    beltRunning = false;
+    for (const id of ['m-speed', 'm-dist', 'm-steps', 'm-time']) $(id).textContent = '—';
+  }
+  renderSpeed();
+}
+
+const mmss = (totalSec) => {
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return minutes + ':' + String(seconds).padStart(2, '0');
+};
+
+const show = (value, format) => (value === undefined || value === null ? '—' : format(value));
+
+function handlePadStatus(status) {
+  if (status.running !== undefined) {
+    beltRunning = status.running;
+    setBadge($('pad-state'), beltRunning ? 'belt running' : 'idle', beltRunning ? 'ok' : null);
+  }
+  $('m-speed').textContent = show(status.speedKmh, (v) => v.toFixed(1));
+  $('m-dist').textContent = show(status.distKm, (v) => v.toFixed(2));
+  $('m-steps').textContent = show(status.steps, String);
+  $('m-time').textContent = show(status.timeSec, mmss);
+  // A pad that reports heart rate itself still loses to a real strap.
+  if (status.heartRate && !hrm.connected) {
+    $('hr-bpm').textContent = String(status.heartRate);
+    setBadge($('hr-state'), 'from pad', 'warn');
+  }
+}
+
+$('pad-connect').addEventListener('click', async () => {
+  $('pad-connect').disabled = true;
+  setBadge($('pad-state'), 'connecting…', 'warn');
+  try {
+    pad = await connectPad({ anyDevice: $('pad-any').checked });
+    pad.onStatus = handlePadStatus;
+    pad.onDisconnect = () => { pad = null; renderPadConnection(false); };
+    setBadge($('pad-proto'), pad.label + (pad.verified ? '' : ' · unverified'),
+      pad.verified ? 'ok' : 'warn');
+    setBadge($('pad-state'), 'idle', 'ok');
+    renderPadConnection(true);
+  } catch (err) {
+    pad = null;
+    renderPadConnection(false);
+    fail('pad', err);
+  }
+});
+
+$('pad-disconnect').addEventListener('click', async () => {
+  try {
+    if (pad) await pad.disconnect();
+  } catch (err) {
+    fail('pad', err);
+  }
+  pad = null;
+  renderPadConnection(false);
+});
+
+$('pad-start').addEventListener('click', async () => {
+  if (!confirm('Start the belt at ' + targetSpeed.toFixed(1) + ' km/h?\n\nStand clear.')) return;
+  try {
+    await pad.start();
+    await pad.setSpeed(targetSpeed);
+    beltRunning = true;
+    setBadge($('pad-state'), 'belt running', 'ok');
+  } catch (err) {
+    fail('pad', err);
+  }
+});
+
+$('pad-stop').addEventListener('click', async () => {
+  try {
+    await pad.stop();
+    beltRunning = false;
+    setBadge($('pad-state'), 'stopping…', 'warn');
+  } catch (err) {
+    fail('pad', err);
+  }
+});
+
+function renderSpeed() {
+  $('speed-target').textContent = targetSpeed.toFixed(1);
+  const live = !!pad && pad.connected;
+  $('speed-down').disabled = !live || targetSpeed <= SPEED_MIN;
+  $('speed-up').disabled = !live || targetSpeed >= SPEED_MAX;
+}
+
+async function nudgeSpeed(delta) {
+  targetSpeed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, targetSpeed + delta));
+  renderSpeed();
+  if (!beltRunning) {
+    log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
+    return;
+  }
+  try {
+    await pad.setSpeed(targetSpeed);
+  } catch (err) {
+    fail('pad', err);
+  }
+}
+
+$('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
+$('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
+
+/* ── heart rate ───────────────────────────────────────── */
+
+function renderHrConnection(connected) {
+  $('hr-connect').disabled = connected;
+  $('hr-disconnect').disabled = !connected;
+  if (!connected) {
+    setBadge($('hr-state'), 'disconnected');
+    $('hr-bpm').textContent = '—';
+    $('hr-bpm').classList.remove('is-live');
+    $('hr-extra').textContent = ' ';
+  }
+}
+
+hrm.onMeasurement = (reading) => {
+  $('hr-bpm').textContent = String(reading.bpm);
+  $('hr-bpm').classList.add('is-live');
+  setBadge($('hr-state'), 'live', 'ok');
+  const bits = [];
+  if (reading.contact) bits.push(reading.contact);
+  if (reading.rr.length) bits.push('RR ' + reading.rr[reading.rr.length - 1] + ' ms');
+  $('hr-extra').textContent = bits.join(' · ') || ' ';
+};
+
+hrm.onDisconnect = () => renderHrConnection(false);
+
+$('hr-connect').addEventListener('click', async () => {
+  $('hr-connect').disabled = true;
+  setBadge($('hr-state'), 'connecting…', 'warn');
+  try {
+    const name = await hrm.connect();
+    setBadge($('hr-state'), 'waiting for data', 'warn');
+    renderHrConnection(true);
+    log('hr', 'ready: ' + name);
+  } catch (err) {
+    renderHrConnection(false);
+    fail('hr', err);
+  }
+});
+
+$('hr-disconnect').addEventListener('click', async () => {
+  try {
+    await hrm.disconnect();
+  } catch (err) {
+    fail('hr', err);
+  }
+  renderHrConnection(false);
+});
+
+/* ── explorer ─────────────────────────────────────────── */
+
+$('uuid-list').value = DEFAULT_CANDIDATES.join('\n');
+$('uuid-reset').addEventListener('click', () => {
+  $('uuid-list').value = DEFAULT_CANDIDATES.join('\n');
+});
+
+function renderProbe(report) {
+  const out = $('explore-out');
+  out.textContent = '';
+
+  const header = document.createElement('div');
+  header.className = 'svc';
+  header.innerHTML =
+    '<div class="svc-name">' + escapeHtml(report.name) + '</div>' +
+    '<div class="chr">' + report.services.length + ' service(s) exposed</div>';
+  out.append(header);
+
+  for (const service of report.services) {
+    const box = document.createElement('div');
+    box.className = 'svc';
+    const rows = ['<div class="svc-name">' + escapeHtml(service.label) + '</div>'];
+    if (service.error) rows.push('<div class="chr">error: ' + escapeHtml(service.error) + '</div>');
+    for (const chr of service.characteristics) {
+      let line =
+        '<div class="chr"><b>' + escapeHtml(chr.label) + '</b> [' +
+        (chr.flags.join(', ') || 'none') + ']';
+      if (chr.value) line += '<br>value: ' + escapeHtml(chr.value);
+      if (chr.readError) line += '<br>read error: ' + escapeHtml(chr.readError);
+      if (chr.subscribed) line += '<br>subscribed';
+      if (chr.notifyError) line += '<br>subscribe error: ' + escapeHtml(chr.notifyError);
+      rows.push(line + '</div>');
+    }
+    box.innerHTML = rows.join('');
+    out.append(box);
+  }
+}
+
+$('explore-run').addEventListener('click', async () => {
+  const parsed = parseCandidates($('uuid-list').value);
+  if (parsed.invalid.length) {
+    log('probe', 'ignoring unparseable UUIDs: ' + parsed.invalid.join(', '));
+  }
+  if (!parsed.uuids.length) {
+    alert('No valid service UUIDs in the list.');
+    return;
+  }
+
+  const btn = $('explore-run');
+  btn.disabled = true;
+  btn.textContent = 'probing…';
+  let device = null;
+  try {
+    log('probe', '--- probe start, ' + parsed.uuids.length + ' candidate service(s) ---');
+    device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: parsed.uuids,
+    });
+    renderProbe(await probeDevice(device, {
+      listenMs: $('explore-listen').checked ? 20000 : 0,
+    }));
+    log('probe', '--- probe done ---');
+  } catch (err) {
+    fail('probe', err);
+  } finally {
+    if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+    btn.disabled = false;
+    btn.textContent = 'Pick device & probe';
+  }
+});
+
+/* ── log tab ──────────────────────────────────────────── */
+
+const logOut = $('log-out');
+onLogChange(() => {
+  setBadge($('log-count'), String(logSize()));
+  logOut.textContent = logText();
+  logOut.scrollTop = logOut.scrollHeight;
+});
+
+$('log-clear').addEventListener('click', () => clearLog());
+
+$('log-copy').addEventListener('click', async () => {
+  const text = logText();
+  try {
+    await navigator.clipboard.writeText(text);
+    log('ui', 'log copied to clipboard');
+  } catch {
+    // The async clipboard is gated in some WebKit shims; fall back to a selection.
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+    log('ui', 'log copied via fallback');
+  }
+});
+
+/* ── init ─────────────────────────────────────────────── */
+
+renderPadConnection(false);
+renderHrConnection(false);
+log('ui', 'ready');

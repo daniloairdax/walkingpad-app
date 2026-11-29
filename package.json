@@ -1,0 +1,11 @@
+{
+  "name": "walkingpad-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web Bluetooth console for a KingSmith WalkingPad and a standard heart-rate strap, usable on iOS via Bluefy.",
+  "type": "module",
+  "scripts": {
+    "test": "node test/protocol.test.mjs",
+    "serve": "node tools/serve.mjs"
+  }
+}
