@@ -68,16 +68,37 @@ export class HeartRateMonitor {
     return !!(this.device && this.device.gatt && this.device.gatt.connected);
   }
 
-  async connect() {
-    this.device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [HR_SERVICE] }],
-      optionalServices: [HR_SERVICE, BATTERY_SERVICE],
-    });
+  /**
+   * @param {{ anyDevice?: boolean }} options  anyDevice lists every nearby
+   *   device. A band only advertises 0x180D while its heart-rate broadcast
+   *   mode is on, so the filtered chooser is empty far more often than users
+   *   expect - and an empty chooser looks identical to a flat battery.
+   */
+  async connect(options = {}) {
+    this.device = await navigator.bluetooth.requestDevice(options.anyDevice
+      ? { acceptAllDevices: true, optionalServices: [HR_SERVICE, BATTERY_SERVICE] }
+      : { filters: [{ services: [HR_SERVICE] }], optionalServices: [HR_SERVICE, BATTERY_SERVICE] });
     log('hr', 'selected "' + (this.device.name || '(unnamed)') + '"');
 
     this.device.addEventListener('gattserverdisconnected', this._onGattLost);
     const server = await this.device.gatt.connect();
-    const service = await server.getPrimaryService(HR_SERVICE);
+
+    let service;
+    try {
+      service = await server.getPrimaryService(HR_SERVICE);
+    } catch {
+      let seen = [];
+      try {
+        seen = (await server.getPrimaryServices()).map((svc) => svc.uuid);
+      } catch { /* enumeration is itself optional */ }
+      log('hr', 'no 0x180D on this device; services: ' + (seen.join(', ') || 'none visible'));
+      if (this.device.gatt.connected) this.device.gatt.disconnect();
+      throw new Error(
+        '"' + (this.device.name || 'That device') + '" is not exposing the standard ' +
+        'Heart Rate Service. If it is a Mi Band, turn on heart-rate broadcast in ' +
+        'Zepp Life first. Use the Explore tab to see what it does expose.'
+      );
+    }
 
     this.measureChar = await service.getCharacteristic(HR_MEASUREMENT);
     this.measureChar.addEventListener('characteristicvaluechanged', this._onValue);

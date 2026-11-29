@@ -198,6 +198,7 @@ $('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 /* ── heart rate ───────────────────────────────────────── */
 
 function renderHrConnection(connected) {
+  $('hr-any').disabled = connected;
   $('hr-connect').disabled = connected;
   $('hr-disconnect').disabled = !connected;
   if (!connected) {
@@ -224,7 +225,7 @@ $('hr-connect').addEventListener('click', async () => {
   $('hr-connect').disabled = true;
   setBadge($('hr-state'), 'connecting…', 'warn');
   try {
-    const name = await hrm.connect();
+    const name = await hrm.connect({ anyDevice: $('hr-any').checked });
     setBadge($('hr-state'), 'waiting for data', 'warn');
     renderHrConnection(true);
     log('hr', 'ready: ' + name);
