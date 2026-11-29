@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b9-quiet-mode';
+const BUILD = 'b10-hr-connect';
 
 const $ = (id) => document.getElementById(id);
 

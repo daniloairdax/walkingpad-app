@@ -7,7 +7,7 @@
 import {
   parseTreadmillData, decodeFeatures, decodeSpeedRange,
 } from '../js/pad/ftms.js';
-import { parseMeasurement } from '../js/heartrate.js';
+import { parseMeasurement, HeartRateMonitor } from '../js/heartrate.js';
 import { canonicalUuid } from '../js/ble.js';
 
 let failures = 0;
@@ -106,6 +106,115 @@ const combined = parseMeasurement(view([0x19, 0x48, 0x00, 0xe8, 0x03, 0x00, 0x04
 check('combined bpm', combined.bpm, 72);
 check('combined energy', combined.energyKJ, 1000);
 check('combined rr', combined.rr, [1000]);
+
+console.log();
+console.log('-- Heart-rate connect lifecycle (fake devices) --');
+
+// A minimal stand-in for a Web Bluetooth device, enough to drive connect().
+function fakeChar() {
+  const listeners = new Set();
+  return {
+    addEventListener: (type, fn) => listeners.add(fn),
+    removeEventListener: (type, fn) => listeners.delete(fn),
+    async startNotifications() {},
+    async stopNotifications() {},
+    emit(bytes) {
+      const value = new DataView(new Uint8Array(bytes).buffer);
+      for (const fn of [...listeners]) fn({ target: { value } });
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+function fakeDevice({ services = [], dropDuringDiscovery = false }) {
+  const listeners = new Set();
+  const device = {
+    name: 'Fake Band',
+    id: 'fake',
+    addEventListener: (type, fn) => listeners.add(fn),
+    removeEventListener: (type, fn) => listeners.delete(fn),
+    dropLink() {
+      device.gatt.connected = false;
+      for (const fn of [...listeners]) fn();
+    },
+    gatt: {
+      connected: false,
+      async connect() { device.gatt.connected = true; return server; },
+      disconnect() { device.gatt.connected = false; },
+    },
+  };
+  const server = {
+    async getPrimaryServices() {
+      if (dropDuringDiscovery) {
+        device.dropLink();
+        throw new Error('GATT Server is disconnected. Cannot retrieve services.');
+      }
+      return services;
+    },
+    async getPrimaryService(uuid) {
+      const match = services.find((svc) => canonicalUuid(svc.uuid) === canonicalUuid(uuid));
+      if (!match) throw new Error('No Services matching UUID found');
+      return match;
+    },
+  };
+  return device;
+}
+
+const useDevice = (device) => {
+  globalThis.navigator = { bluetooth: { requestDevice: async () => device } };
+};
+
+// REGRESSION: a band that accepts the link and drops it during discovery used
+// to null the device under the handshake and surface a TypeError.
+{
+  useDevice(fakeDevice({ dropDuringDiscovery: true }));
+  const hrm = new HeartRateMonitor();
+  let lost = 0;
+  hrm.onDisconnect = () => { lost += 1; };
+  let error = null;
+  try { await hrm.connect({ anyDevice: true }); } catch (err) { error = err; }
+  check('mid-handshake drop rejects', error instanceof Error, true);
+  check('mid-handshake drop is not a crash', !!error && error.name !== 'TypeError', true);
+  check('mid-handshake drop names the likely cause',
+    !!error && /held by its own phone app/.test(error.message), true);
+  check('no lost-session callback for a session never made', lost, 0);
+  check('no half-connected state left behind', hrm.connected, false);
+}
+
+// Bluefy reports the service as "180D"; connect must still find it.
+{
+  const chr = fakeChar();
+  const device = fakeDevice({
+    services: [{ uuid: '180D', getCharacteristic: async () => chr }],
+  });
+  useDevice(device);
+  const hrm = new HeartRateMonitor();
+  const bpm = [];
+  let lost = 0;
+  hrm.onMeasurement = (reading) => bpm.push(reading.bpm);
+  hrm.onDisconnect = () => { lost += 1; };
+  await hrm.connect();
+  check('connects when the service is reported in short form', hrm.connected, true);
+  chr.emit([0x00, 72]);
+  chr.emit([0x00, 75]);
+  check('measurements reach the UI callback', bpm, [72, 75]);
+
+  // Losing an established session is reported exactly once.
+  device.dropLink();
+  check('established session loss reported once', lost, 1);
+  check('state cleared after session loss', hrm.connected, false);
+}
+
+// A device that connects fine but has no 0x180D is refused cleanly.
+{
+  const device = fakeDevice({ services: [{ uuid: '1800', getCharacteristic: async () => fakeChar() }] });
+  useDevice(device);
+  const hrm = new HeartRateMonitor();
+  let error = null;
+  try { await hrm.connect({ anyDevice: true }); } catch (err) { error = err; }
+  check('missing 0x180D rejects with guidance', !!error && /broadcast or sharing/.test(error.message), true);
+  check('missing 0x180D leaves the link closed', device.gatt.connected, false);
+}
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

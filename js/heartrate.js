@@ -1,11 +1,13 @@
 // Standard Bluetooth Heart Rate Service (0x180D) client.
 //
-// This is a SIG-standard profile, so it works with any compliant strap. A
-// Xiaomi / Mi Band only appears here while its heart-rate broadcast mode is
-// enabled in Zepp Life; otherwise its HR data stays behind Huami's
-// proprietary authenticated service (fee0/fee1) and is not reachable here.
+// This is a SIG-standard profile, so it works with any compliant strap or
+// band. Fitness bands typically expose it only while a heart-rate broadcast
+// or sharing mode is switched on in their own app (Mi Fitness for current
+// Xiaomi bands, Zepp Life for older Mi Bands); otherwise their heart rate stays
+// behind a proprietary authenticated service that is not reachable here.
 
 import { log } from './log.js';
+import { connectAndDiscover, shortUuid } from './ble.js';
 
 export const HR_SERVICE = '0000180d-0000-1000-8000-00805f9b34fb';
 const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
@@ -75,40 +77,57 @@ export class HeartRateMonitor {
    *   expect - and an empty chooser looks identical to a flat battery.
    */
   async connect(options = {}) {
-    this.device = await navigator.bluetooth.requestDevice(options.anyDevice
+    // Held locally until the session is fully up. The disconnect handler
+    // clears this.device, so attaching it before the handshake finished let a
+    // band that dropped mid-handshake null the device the handshake was still
+    // using, and the user saw a TypeError instead of the real cause.
+    const device = await navigator.bluetooth.requestDevice(options.anyDevice
       ? { acceptAllDevices: true, optionalServices: [HR_SERVICE, BATTERY_SERVICE] }
       : { filters: [{ services: [HR_SERVICE] }], optionalServices: [HR_SERVICE, BATTERY_SERVICE] });
-    log('hr', 'selected "' + (this.device.name || '(unnamed)') + '"');
+    log('hr', 'selected "' + (device.name || '(unnamed)') + '"');
 
-    this.device.addEventListener('gattserverdisconnected', this._onGattLost);
-    const server = await this.device.gatt.connect();
+    const { server, uuids } = await connectAndDiscover(device);
 
-    let service;
-    try {
-      service = await server.getPrimaryService(HR_SERVICE);
-    } catch {
-      let seen = [];
-      try {
-        seen = (await server.getPrimaryServices()).map((svc) => svc.uuid);
-      } catch { /* enumeration is itself optional */ }
-      log('hr', 'no 0x180D on this device; services: ' + (seen.join(', ') || 'none visible'));
-      if (this.device.gatt.connected) this.device.gatt.disconnect();
+    if (!uuids.includes(HR_SERVICE)) {
+      log('hr', 'no 0x180D on this device; services: ' +
+        (uuids.map(shortUuid).join(', ') || 'none visible'));
+      if (device.gatt.connected) device.gatt.disconnect();
       throw new Error(
-        '"' + (this.device.name || 'That device') + '" is not exposing the standard ' +
-        'Heart Rate Service (0x180D). If it is a fitness band, look for a ' +
-        'heart-rate broadcast setting in its own app (Zepp Life, or Mi Fitness on ' +
-        'newer Xiaomi models) and turn that on first. Some bands never expose it ' +
-        'at all. Use the Explore tab to see what this device does expose.'
+        '"' + (device.name || 'That device') + '" is not exposing the standard ' +
+        'Heart Rate Service (0x180D). If it is a fitness band, turn on its ' +
+        'heart-rate broadcast or sharing setting in its own app (Mi Fitness for ' +
+        'current Xiaomi bands, Zepp Life for older Mi Bands) first. Some bands ' +
+        'never expose it at all. Use the Explore tab to see what it does expose.'
       );
     }
 
-    this.measureChar = await service.getCharacteristic(HR_MEASUREMENT);
-    this.measureChar.addEventListener('characteristicvaluechanged', this._onValue);
-    await this.measureChar.startNotifications();
+    let measureChar = null;
+    try {
+      const service = await server.getPrimaryService(HR_SERVICE);
+      measureChar = await service.getCharacteristic(HR_MEASUREMENT);
+      measureChar.addEventListener('characteristicvaluechanged', this._onValue);
+      await measureChar.startNotifications();
+    } catch (err) {
+      if (measureChar) measureChar.removeEventListener('characteristicvaluechanged', this._onValue);
+      if (device.gatt.connected) device.gatt.disconnect();
+      throw err;
+    }
+
+    device.addEventListener('gattserverdisconnected', this._onGattLost);
+    if (!device.gatt.connected) {
+      // Dropped after subscribing but before the listener existed: the event
+      // has already fired, so report it as a failed connect, not a session.
+      device.removeEventListener('gattserverdisconnected', this._onGattLost);
+      measureChar.removeEventListener('characteristicvaluechanged', this._onValue);
+      throw new Error('"' + (device.name || 'device') + '" dropped the link while subscribing.');
+    }
+
+    this.device = device;
+    this.measureChar = measureChar;
     log('hr', 'connected, notifications active');
 
     this.readBattery(server).catch(() => { /* optional */ });
-    return this.device.name || '(unnamed)';
+    return device.name || '(unnamed)';
   }
 
   async readBattery(server) {
