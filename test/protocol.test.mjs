@@ -9,6 +9,8 @@ import {
 } from '../js/pad/ftms.js';
 import { parseMeasurement, HeartRateMonitor } from '../js/heartrate.js';
 import { canonicalUuid } from '../js/ble.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { findRefs, stampText, declaredBuild } from '../tools/versioning.mjs';
 import { maxHeartRate, fatBurnZone, decideZoneSpeed, PACER } from '../js/hrzone.js';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
@@ -424,6 +426,38 @@ const T0 = new Date(2026, 10, 30, 8, 39).getTime(); // Monday 30 Nov 2026, local
   check('this week counts only walks since Monday', week, {
     walks: 2, distKm: 3.25, durationSec: 1200, kcal: 80, zoneSec: 840, hrSec: 1200,
   });
+}
+
+console.log();
+console.log('-- Every URL carries the same build id --');
+// REGRESSION: a deploy once left phones running a fresh app.js against an old
+// cached js/session.js; the missing export stopped the app from starting.
+{
+  const root = new URL('../', import.meta.url);
+  const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
+  const listJs = (rel) => readdirSync(new URL(rel, root), { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? listJs(rel + e.name + '/') : e.name.endsWith('.js') ? [rel + e.name] : []);
+  const build = declaredBuild(read('app.js'));
+  check('app.js declares a build id', typeof build === 'string' && build.length > 0, true);
+  const bad = [];
+  for (const file of ['app.js', ...listJs('js/')]) {
+    for (const ref of findRefs(read(file), 'js')) {
+      if (ref.version !== build) bad.push(file + ' -> ' + ref.spec + ' (' + (ref.version ?? 'no version') + ')');
+    }
+  }
+  const page = findRefs(read('index.html'), 'html');
+  for (const ref of page) if (ref.version !== build) bad.push('index.html -> ' + ref.spec + ' (' + (ref.version ?? 'no version') + ')');
+  check('every import and entry point carries build ' + build, bad, []);
+  check('the page loads both entry points', page.map((r) => r.spec).sort(), ['app.css', 'app.js']);
+
+  const sample = "import { a } from './x.js';\nexport { b } from '../y.js?v=old';\nconst BUILD = 'old';";
+  const stamped = stampText(sample, 'js', 'b9');
+  check('stamping versions every import and the BUILD constant', stamped,
+    "import { a } from './x.js?v=b9';\nexport { b } from '../y.js?v=b9';\nconst BUILD = 'b9';");
+  check('stamping twice changes nothing', stampText(stamped, 'js', 'b9'), stamped);
+  check('page entry points are stamped',
+    stampText('<link href="app.css" /><script src="app.js?v=x">', 'html', 'b9'),
+    '<link href="app.css?v=b9" /><script src="app.js?v=b9">');
 }
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');

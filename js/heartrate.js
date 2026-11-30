@@ -6,8 +6,8 @@
 // Xiaomi bands, Zepp Life for older Mi Bands); otherwise their heart rate stays
 // behind a proprietary authenticated service that is not reachable here.
 
-import { log } from './log.js';
-import { connectAndDiscover, shortUuid } from './ble.js';
+import { log } from './log.js?v=b23-big-controls';
+import { connectAndDiscover, shortUuid } from './ble.js?v=b23-big-controls';
 
 export const HR_SERVICE = '0000180d-0000-1000-8000-00805f9b34fb';
 const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';

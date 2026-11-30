@@ -1,23 +1,23 @@
 // UI wiring. All Bluetooth behaviour lives in js/*; this file only reacts to
 // taps and renders state.
 
-import { log, onLogChange, logText, logSize, clearLog } from './js/log.js';
+import { log, onLogChange, logText, logSize, clearLog } from './js/log.js?v=b23-big-controls';
 import {
   hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES, shortUuid,
   canonicalUuid,
-} from './js/ble.js';
-import { connectPad } from './js/pad/index.js';
-import { HeartRateMonitor } from './js/heartrate.js';
-import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js';
+} from './js/ble.js?v=b23-big-controls';
+import { connectPad } from './js/pad/index.js?v=b23-big-controls';
+import { HeartRateMonitor } from './js/heartrate.js?v=b23-big-controls';
+import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js?v=b23-big-controls';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
   parseActiveWalk, parseHistory, addToHistory, weekSummary, recordsFor, IDLE_END_MS,
-} from './js/session.js';
+} from './js/session.js?v=b23-big-controls';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b21-profiles';
+const BUILD = 'b23-big-controls';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];

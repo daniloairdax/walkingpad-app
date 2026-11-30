@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>WalkingPad Console</title>
 <link rel="manifest" href="manifest.webmanifest" />
-<link rel="stylesheet" href="app.css" />
+<link rel="stylesheet" href="app.css?v=b23-big-controls" />
 </head>
 <body>
 
@@ -288,11 +288,10 @@
   </section>
 </main>
 
-<!-- No cache-busting query here on purpose: versioning only the entry
-     module would let a fresh app.js import a stale js/*.js that lacks a
-     newly added export, breaking the page outright. Either every module
-     is versioned together or none is; the build tag in the menu tells
-     you which copy you are running. -->
-<script type="module" src="app.js"></script>
+<!-- Every URL carries the build id (npm run bump -- <id>), so a deploy is a
+     whole new set of addresses: a phone can never combine a fresh app.js
+     with an old cached module, which stops the app from starting at all.
+     The tests fail if any reference is missing the id or carries another. -->
+<script type="module" src="app.js?v=b23-big-controls"></script>
 </body>
 </html>

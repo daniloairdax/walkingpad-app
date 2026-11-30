@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/protocol.test.mjs",
-    "serve": "node tools/serve.mjs"
+    "serve": "node tools/serve.mjs",
+    "bump": "node tools/bump-version.mjs"
   }
 }
