@@ -9,6 +9,7 @@ import {
 } from '../js/pad/ftms.js';
 import { parseMeasurement, HeartRateMonitor } from '../js/heartrate.js';
 import { canonicalUuid } from '../js/ble.js';
+import { maxHeartRate, fatBurnZone, decideZoneSpeed, PACER } from '../js/hrzone.js';
 
 let failures = 0;
 const check = (name, actual, expected) => {
@@ -215,6 +216,82 @@ const useDevice = (device) => {
   check('missing 0x180D rejects with guidance', !!error && /broadcast or sharing/.test(error.message), true);
   check('missing 0x180D leaves the link closed', device.gatt.connected, false);
 }
+
+console.log();
+console.log('-- Heart-rate zone maths --');
+check('max HR, man of 35 (Tanaka)', maxHeartRate(35, 'male'), 184);
+check('max HR, woman of 35 (Gulati)', maxHeartRate(35, 'female'), 175);
+check('fat-burn zone, man of 35', fatBurnZone(35, 'male'), { max: 184, low: 110, high: 129 });
+check('fat-burn zone, woman of 35', fatBurnZone(35, 'female'), { max: 175, low: 105, high: 123 });
+check('fat-burn zone, man of 60', fatBurnZone(60, 'male'), { max: 166, low: 100, high: 116 });
+// x.5 maxima (odd multiples of 5 for men) must round up on exact arithmetic.
+check('max HR, man of 45 (176.5 rounds up)', maxHeartRate(45, 'male'), 177);
+check('max HR, man of 55 (169.5 rounds up)', maxHeartRate(55, 'male'), 170);
+
+console.log();
+console.log('-- Heart-rate zone pacing decisions --');
+// n readings one second apart, the newest at `now`.
+const series = (bpms, now, extra = {}) =>
+  bpms.map((bpm, i) => ({ at: now - (bpms.length - 1 - i) * 1000, bpm, ...extra }));
+const NOW = 1_000_000;
+const base = {
+  now: NOW, lastChangeAt: -Infinity, target: 5.0, minSpeed: 1.0, maxSpeed: 12.0,
+  low: 110, high: 129, beltRunning: true,
+};
+const ten = (bpm) => Array(10).fill(bpm);
+const decide = (overrides) => decideZoneSpeed({ ...base, ...overrides });
+
+check('belt stopped: never acts',
+  decide({ beltRunning: false, readings: series(ten(150), NOW) }), { action: 'none', status: 'idle' });
+check('no readings: pauses', decide({ readings: [] }), { action: 'none', status: 'paused' });
+check('signal gone 9 s after high values: pauses',
+  decide({ readings: series(ten(150), NOW - 9000) }).status, 'paused');
+check('signal gone 9 s after LOW values: never speeds up',
+  decide({ readings: series(ten(90), NOW - 9000) }).action, 'none');
+check('in range: holds', decide({ readings: series(ten(120), NOW) }),
+  { action: 'none', status: 'in-range', avg: 120 });
+check('zone edges count as in range',
+  [decide({ readings: series(ten(110), NOW) }).status, decide({ readings: series(ten(129), NOW) }).status],
+  ['in-range', 'in-range']);
+check('one spike is averaged away',
+  decide({ readings: series([...Array(9).fill(120), 180], NOW) }).status, 'in-range');
+
+// Above the zone.
+check('above: slows by 0.3', decide({ readings: series(ten(140), NOW) }),
+  { action: 'slow', status: 'slowing', avg: 140, target: 4.7 });
+check('above inside cooldown: waits', decide({ lastChangeAt: NOW - 20000, readings: series(ten(140), NOW) }),
+  { action: 'none', status: 'waiting', avg: 140, waitMs: PACER.cooldownMs - 20000 });
+check('above after cooldown: slows again',
+  decide({ lastChangeAt: NOW - PACER.cooldownMs, readings: series(ten(140), NOW) }).action, 'slow');
+check('slowing never goes below the pad minimum',
+  decide({ target: 1.2, readings: series(ten(140), NOW) }).target, 1.0);
+check('above at minimum: holds and reports it', decide({ target: 1.0, readings: series(ten(140), NOW) }),
+  { action: 'none', status: 'at-floor', avg: 140 });
+
+// Below the zone.
+check('below: speeds up by 0.2', decide({ readings: series(ten(100), NOW) }),
+  { action: 'speed-up', status: 'speeding', avg: 100, target: 5.2 });
+check('below inside cooldown: waits',
+  decide({ lastChangeAt: NOW - 20000, readings: series(ten(100), NOW) }).status, 'waiting');
+check('speed-up stops exactly at 7.5', decide({ target: 7.4, readings: series(ten(100), NOW) }).target, 7.5);
+check('at 7.5: holds, never higher', decide({ target: 7.5, readings: series(ten(100), NOW) }),
+  { action: 'none', status: 'at-ceiling', avg: 100, ceiling: 7.5 });
+check('set above 7.5 by hand: never raised further',
+  decide({ target: 8.0, readings: series(ten(100), NOW) }).action, 'none');
+check('set above 7.5 by hand, HR high: still slowed',
+  decide({ target: 8.0, readings: series(ten(140), NOW) }).target, 7.7);
+check('a pad maximum below 7.5 wins',
+  decide({ maxSpeed: 6.0, target: 6.0, readings: series(ten(100), NOW) }).status, 'at-ceiling');
+
+// Untrustworthy signals never move the belt.
+check('poor contact: pauses even when low',
+  decide({ readings: series(ten(90), NOW, { contact: 'poor contact' }) }).status, 'paused');
+check('implausible readings are ignored', decide({ readings: series(ten(250), NOW) }).status, 'paused');
+check('zeros from a slipping sensor never speed it up',
+  decide({ readings: series(ten(0), NOW) }).action, 'none');
+check('implausible values do not skew the average',
+  decide({ readings: series([...Array(8).fill(120), 250, 0], NOW) }),
+  { action: 'none', status: 'in-range', avg: 120 });
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

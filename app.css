@@ -302,7 +302,6 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 .conn-label { font-weight: 600; }
 
 .row-check { align-items: center; justify-content: space-between; }
-.row-check .check { flex: 1; }
 
 .help-btn {
   flex: none;
@@ -330,3 +329,92 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 
 .help-label { flex: 1; font-size: 14px; color: var(--muted); }
 .btn-search { display: block; width: 100%; margin-top: 10px; min-height: 42px; }
+
+/* ── toggle switch ── */
+.switch-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
+}
+.switch:checked { background: var(--accent); border-color: var(--accent); }
+.switch:checked::before { transform: translateX(18px); background: #fff; }
+.switch:disabled { opacity: 0.4; cursor: not-allowed; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .switch, .switch::before { transition: none; }
+}
+
+/* ── heart-rate zone ── */
+.hr-zone { margin-top: 2px; text-align: center; }
+.hr-zone:empty { display: none; }
+.hr-bpm.is-in-zone { color: #8ce99a; }
+.hr-bpm.is-above-zone { color: #ffb366; }
+
+.zone-inputs { gap: 10px; }
+.field-inline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.field-inline input,
+.field-inline select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  /* 16px stops iOS zooming the page when the field is focused. */
+  font-size: 16px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.zone-status {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+  color: var(--muted);
+}
+.zone-status:empty { display: none; }
+.zone-status.is-ok { color: #8ce99a; }
+.zone-status.is-warn { color: #ffd480; }
+.zone-status.is-err { color: #ffa8ae; background: #261214; }

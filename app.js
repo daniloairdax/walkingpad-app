@@ -8,11 +8,12 @@ import {
 } from './js/ble.js';
 import { connectPad } from './js/pad/index.js';
 import { HeartRateMonitor } from './js/heartrate.js';
+import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b14-menu';
+const BUILD = 'b16-hr-zone';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.btn-preset')];
@@ -248,6 +249,7 @@ $('pad-start').addEventListener('click', async () => {
     lastSentSpeed = null;
     await pad.start();
     beltRunning = true;
+    noteUserSpeedChange();
     await sendTargetSpeed();
     setBadge($('pad-state'), 'belt running', 'ok');
   } catch (err) {
@@ -316,6 +318,7 @@ async function sendTargetSpeed() {
 
 function nudgeSpeed(delta) {
   targetSpeed = toGrid(targetSpeed + delta);
+  noteUserSpeedChange();
   renderSpeed();
   if (!beltRunning) {
     log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
@@ -333,6 +336,7 @@ $('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
 function choosePreset(kmh) {
   cancelPendingSpeed();
   targetSpeed = toGrid(kmh);
+  noteUserSpeedChange();
   renderSpeed();
   if (!beltRunning) {
     log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
@@ -349,6 +353,8 @@ $('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 /* ── heart rate ───────────────────────────────────────── */
 
 function renderHrConnection(connected) {
+  if (!connected) hrReadings.length = 0;
+  syncPacerAvailability();
   $('hr-connect-any').disabled = connected;
   $('hr-connect').disabled = connected;
   $('hr-disconnect').disabled = !connected;
@@ -364,6 +370,10 @@ hrm.onMeasurement = (reading) => {
   $('hr-bpm').textContent = String(reading.bpm);
   $('hr-bpm').classList.add('is-live');
   setBadge($('hr-state'), 'live', 'ok');
+  const at = performance.now();
+  hrReadings.push({ at, bpm: reading.bpm, contact: reading.contact });
+  while (hrReadings.length && at - hrReadings[0].at > HR_KEEP_MS) hrReadings.shift();
+  renderHrZone(reading.bpm);
   const bits = [];
   if (reading.contact) bits.push(reading.contact);
   if (reading.rr.length) bits.push('RR ' + reading.rr[reading.rr.length - 1] + ' ms');
@@ -480,6 +490,217 @@ $('explore-run').addEventListener('click', async () => {
   }
 });
 
+/* ── heart-rate zone pacing ───────────────────────────── */
+
+// Recent band readings on a monotonic clock, trimmed to what the pacer can
+// use. Only the band feeds this: the pad's own heart-rate field reads 0.
+const hrReadings = [];
+const HR_KEEP_MS = 15000;
+const ZONE_STORE_KEY = 'hrZone';
+let zone = null;
+// The running timer is the single truth for "the pacer is on"; the switch
+// only mirrors it.
+let pacerTimer = null;
+let pacerLastChange = -Infinity;
+let pacerOffBecauseBandLost = false;
+
+// A speed change the user makes counts for the cooldown, so the pacer gives
+// their heart rate time to respond instead of fighting them.
+function noteUserSpeedChange() {
+  pacerLastChange = performance.now();
+}
+
+function readZone() {
+  const age = Number($('zone-age').value);
+  const sex = $('zone-sex').value;
+  if (!sex || !Number.isInteger(age) || age < 15 || age > 100) return null;
+  return fatBurnZone(age, sex);
+}
+
+// Age and sex only, on this device only. The on/off switch is deliberately
+// not remembered: the pacer starts every session switched off.
+function saveZoneSettings() {
+  try {
+    localStorage.setItem(ZONE_STORE_KEY,
+      JSON.stringify({ age: $('zone-age').value, sex: $('zone-sex').value }));
+  } catch { /* storage unavailable: settings are simply not remembered */ }
+}
+
+function loadZoneSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ZONE_STORE_KEY) || '{}');
+    if (saved.age) $('zone-age').value = saved.age;
+    if (saved.sex === 'male' || saved.sex === 'female') $('zone-sex').value = saved.sex;
+  } catch { /* corrupt or unavailable: start blank */ }
+}
+
+function renderPacerStatus(text, kind) {
+  const el = $('zone-status');
+  el.textContent = text;
+  el.className = 'zone-status' + (kind ? ' is-' + kind : '');
+}
+
+// Colours the live heart rate against the zone, in the Live card.
+function renderHrZone(bpm) {
+  const label = $('hr-zone');
+  const big = $('hr-bpm');
+  big.classList.remove('is-in-zone', 'is-above-zone');
+  if (!zone) {
+    label.textContent = '';
+    return;
+  }
+  const band = 'Zone ' + zone.low + '–' + zone.high + ' bpm';
+  if (bpm === undefined || !hrm.connected) {
+    label.textContent = band;
+    return;
+  }
+  if (bpm > zone.high) {
+    label.textContent = band + ' · above zone';
+    big.classList.add('is-above-zone');
+  } else if (bpm < zone.low) {
+    label.textContent = band + ' · below zone';
+  } else {
+    label.textContent = band + ' · in zone';
+    big.classList.add('is-in-zone');
+  }
+}
+
+// What the status line says while the pacer is off.
+function pacerIdleStatus() {
+  if (!hrm.connected) {
+    return pacerOffBecauseBandLost
+      ? ['Switched off because the heart-rate band disconnected. Speed was left as it is.', 'warn']
+      : ['Connect a heart-rate band to use this.', null];
+  }
+  if (!zone) return ['', null];
+  return ['Off. The app will not change speed on its own.', null];
+}
+
+// The switch is only usable with a zone AND a connected band. Called whenever
+// either changes; losing the band switches a running pacer off.
+function syncPacerAvailability() {
+  if (hrm.connected) pacerOffBecauseBandLost = false;
+  const available = !!zone && hrm.connected;
+  $('zone-on').disabled = !available;
+  if (!available) {
+    if (pacerTimer !== null) {
+      pacerOffBecauseBandLost = !hrm.connected;
+      setPacerEnabled(false, hrm.connected ? 'zone cleared' : 'heart-rate band disconnected');
+    }
+    $('zone-on').checked = false;
+  }
+  if (pacerTimer === null) renderPacerStatus(...pacerIdleStatus());
+}
+
+function renderZone() {
+  zone = readZone();
+  $('zone-text').textContent = zone
+    ? 'Fat-burn zone ' + zone.low + '–' + zone.high + ' bpm (60–70% of an estimated maximum of ' +
+      zone.max + ').'
+    : 'Enter your age and sex to calculate your zone.';
+  const last = hrReadings.length ? hrReadings[hrReadings.length - 1].bpm : undefined;
+  renderHrZone(last);
+  syncPacerAvailability();
+}
+
+function describePacer(decision) {
+  const band = zone.low + '–' + zone.high;
+  const overMax = decision.avg !== undefined && decision.avg >= zone.max;
+  const maxWarning = overMax
+    ? ' Your heart rate is at or above your estimated maximum: slow down or stop.'
+    : '';
+  const above = decision.avg !== undefined && decision.avg > zone.high;
+  switch (decision.status) {
+    case 'idle':
+      return ['Ready. Pacing starts when the belt is running.', null];
+    case 'paused':
+      return ['Paused: no reliable heart-rate signal, so the speed is left as it is.', 'warn'];
+    case 'in-range':
+      return ['Holding: ' + decision.avg + ' bpm, within ' + band + '.', 'ok'];
+    case 'waiting':
+      return [decision.avg + ' bpm, ' + (above ? 'above ' + zone.high : 'below ' + zone.low) +
+        '. Giving your heart rate time to respond (' + Math.ceil(decision.waitMs / 1000) + ' s).' +
+        maxWarning, overMax ? 'err' : above ? 'warn' : 'ok'];
+    case 'slowing':
+      return [decision.avg + ' bpm, above ' + zone.high + ': slowed to ' + targetSpeed.toFixed(1) +
+        ' km/h.' + maxWarning, overMax ? 'err' : 'warn'];
+    case 'speeding':
+      return [decision.avg + ' bpm, below ' + zone.low + ': sped up to ' + targetSpeed.toFixed(1) +
+        ' km/h.', 'ok'];
+    case 'at-floor':
+      return [decision.avg + ' bpm, still above ' + zone.high +
+        ' at the slowest speed. Consider stopping the belt.' + maxWarning, 'err'];
+    case 'at-ceiling':
+      return [decision.avg + ' bpm, below ' + zone.low + ' at ' + decision.ceiling.toFixed(1) +
+        ' km/h, the fastest the app will go on its own.', 'ok'];
+    default:
+      return ['', null];
+  }
+}
+
+function evaluatePacer() {
+  if (!zone || !hrm.connected) return;
+  if (!canControl()) {
+    renderPacerStatus('Waiting for the pad to be connected with control (not Quiet mode).', 'warn');
+    return;
+  }
+  const now = performance.now();
+  const decision = decideZoneSpeed({
+    readings: hrReadings,
+    now,
+    lastChangeAt: pacerLastChange,
+    target: targetSpeed,
+    minSpeed: range().min,
+    maxSpeed: range().max,
+    low: zone.low,
+    high: zone.high,
+    beltRunning,
+  });
+  if (decision.action !== 'none') {
+    const next = toGrid(decision.target);
+    const reason = decision.action === 'slow'
+      ? ' bpm above ' + zone.high + ': slowing '
+      : ' bpm below ' + zone.low + ': speeding up ';
+    log('pacer', decision.avg + reason + targetSpeed.toFixed(1) + ' to ' + next.toFixed(1) + ' km/h');
+    cancelPendingSpeed();
+    targetSpeed = next;
+    pacerLastChange = now;
+    renderSpeed();
+    sendTargetSpeed();
+  }
+  renderPacerStatus(...describePacer(decision));
+}
+
+function setPacerEnabled(on, reason) {
+  if (pacerTimer !== null) {
+    clearInterval(pacerTimer);
+    pacerTimer = null;
+  }
+  if (on) {
+    log('pacer', 'on: keeping heart rate within ' + zone.low + '–' + zone.high +
+      ' bpm; automatic speed-up stops at ' + PACER.maxAutoKmh.toFixed(1) + ' km/h');
+    pacerTimer = setInterval(evaluatePacer, 1000);
+    evaluatePacer();
+  } else {
+    log('pacer', 'off' + (reason ? ' (' + reason + ')' : ''));
+  }
+}
+
+$('zone-age').addEventListener('input', () => { saveZoneSettings(); renderZone(); });
+$('zone-sex').addEventListener('change', () => { saveZoneSettings(); renderZone(); });
+$('zone-on').addEventListener('change', () => {
+  setPacerEnabled($('zone-on').checked);
+  syncPacerAvailability();
+});
+
+function initPacer() {
+  // Browsers can restore a ticked switch on reload; the pacer must never
+  // look switched on while its timer is not running.
+  $('zone-on').checked = false;
+  loadZoneSettings();
+  renderZone();
+}
+
 /* ── help toggles ─────────────────────────────────────── */
 
 for (const btn of document.querySelectorAll('.help-btn')) {
@@ -524,4 +745,5 @@ $('log-copy').addEventListener('click', async () => {
 $('build-tag').textContent = BUILD;
 renderPadConnection(false);
 renderHrConnection(false);
+initPacer();
 log('ui', 'ready');
