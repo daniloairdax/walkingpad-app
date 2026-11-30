@@ -73,8 +73,9 @@ GitHub Pages.
 
 ## Privacy
 
-The page has no backend, no analytics, no cookies, and stores only your age and sex (for the heart-rate zone) in
-this browser's local storage on your device, and a
+The page has no backend, no analytics, no cookies. It stores only your age and sex (for the heart-rate zone), the
+walk in progress and your walk history, in this browser's local storage on
+your device, and a
 Content Security Policy with `connect-src 'none'` makes it browser-enforced
 that it cannot open a network connection at all. Bluetooth is a local radio
 link; nothing about your devices or workouts leaves the phone.
@@ -90,6 +91,7 @@ js/log.js           in-memory session log
 js/ble.js           UUID helpers and the GATT probe
 js/heartrate.js     standard Heart Rate Service client
 js/hrzone.js        heart-rate zone maths and the pacing rule
+js/session.js       walk totals, resume after reload, history
 js/pad/index.js     chooser + confirms the pad speaks FTMS
 js/pad/ftms.js      Fitness Machine Service driver
 test/protocol.test.mjs
@@ -113,6 +115,21 @@ heart-rate signal is missing or implausible, and switches itself off if the
 band disconnects. Stop the belt before stepping off: with the band still on,
 falling heart rate would slowly speed the belt up. The decision rule lives in
 `js/hrzone.js` and is unit-tested.
+
+## Walks and history
+
+A walk starts when the belt starts (from the app or the remote) and ends on
+Stop, or after the belt has stood still for two minutes. Totals come from the
+pad's own counters, measured from where they stood when the walk began, and
+survive the pad resetting its counters mid-walk. The walk in progress is saved
+every five seconds and whenever the page hides, so if iOS reloads the page it
+can be continued: a banner offers to resume (tap the treadmill icon) or end
+it. A saved walk older than six hours is filed to history instead.
+
+History keeps, per walk, the date, duration, distance, calories, average and
+maximum heart rate, and time in the fat-burn zone, with this week's totals
+(Monday to Sunday) on top. Walks under a minute are not saved. History lives
+only in this browser on this device; deleting the browser's data deletes it.
 
 ## Safety
 

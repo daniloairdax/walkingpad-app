@@ -40,6 +40,7 @@
 <nav id="nav-drawer" class="drawer" aria-label="Settings and sections">
   <div class="drawer-title">WalkingPad Console</div>
   <button class="nav-item is-active" type="button" data-panel="walk" aria-current="page">Walk</button>
+  <button class="nav-item" type="button" data-panel="history">History</button>
   <button class="nav-item" type="button" data-panel="explore">Explore</button>
   <button class="nav-item" type="button" data-panel="log">Log</button>
 
@@ -167,6 +168,12 @@
       </p>
     </div>
 
+    <!-- Shown when a walk in progress was restored after the page reloaded. -->
+    <div id="resume-banner" class="resume-banner" hidden>
+      <p id="resume-text"></p>
+      <button id="resume-end" class="btn" type="button">End walk</button>
+    </div>
+
     <div class="gauge">
       <!-- 270° ring: green band = fat-burn zone, red dot = current heart rate. -->
       <svg class="ring" viewBox="0 0 100 100" fill="none" aria-hidden="true">
@@ -209,6 +216,38 @@
       <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
       <span id="belt-label">Start</span>
     </button>
+
+    <button id="last-walk" class="last-walk" type="button" hidden></button>
+  </section>
+
+  <!-- ───────────────── HISTORY ───────────────── -->
+  <section class="panel" data-panel="history">
+    <div class="card">
+      <h2>This week</h2>
+      <div class="week">
+        <div><b id="week-walks">0</b><small>walks</small></div>
+        <div><b id="week-km">0.0</b><small>km</small></div>
+        <div><b id="week-time">0:00</b><small>time</small></div>
+        <div><b id="week-kcal">0</b><small>kcal</small></div>
+      </div>
+      <p id="week-zone" class="hint"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Walks</h2>
+        <span id="history-count" class="badge">0</span>
+      </div>
+      <p id="history-empty" class="hint">
+        No walks saved yet. A walk is saved when you press Stop, or after the
+        belt has stood still for two minutes. Walks under a minute are skipped.
+      </p>
+      <ul id="history-list" class="history-list"></ul>
+      <div class="row">
+        <button id="history-clear" class="btn" type="button">Delete history</button>
+      </div>
+      <p class="hint">Stored only in this browser on this device.</p>
+    </div>
   </section>
 
   <!-- ───────────────── EXPLORE ───────────────── -->

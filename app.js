@@ -9,11 +9,15 @@ import {
 import { connectPad } from './js/pad/index.js';
 import { HeartRateMonitor } from './js/heartrate.js';
 import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js';
+import {
+  newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
+  parseActiveWalk, parseHistory, addToHistory, weekSummary, IDLE_END_MS,
+} from './js/session.js';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b17-design-b';
+const BUILD = 'b18-sessions';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];
@@ -78,6 +82,8 @@ function showPanel(name) {
   for (const panel of document.querySelectorAll('.panel')) {
     panel.classList.toggle('is-active', panel.dataset.panel === name);
   }
+  // "This week" depends on today's date, so refresh it on every visit.
+  if (name === 'history') renderHistory();
 }
 
 menuBtn.addEventListener('click', () => setNavOpen(!isNavOpen()));
@@ -207,26 +213,22 @@ function renderPadConnection(connected) {
     beltRunning = false;
     startCommandAt = -Infinity;
     setBadge($('pad-proto'), 'not connected');
-    for (const id of ['m-speed', 'm-dist', 'm-kcal', 'm-time']) $(id).textContent = '--';
+    $('m-speed').textContent = '--';
+    lastPadValues = {};
+    renderTotals();
   }
   renderBelt();
   renderSpeed();
 }
-
-const mmss = (totalSec) => {
-  const minutes = Math.floor(totalSec / 60);
-  const seconds = totalSec % 60;
-  return minutes + ':' + String(seconds).padStart(2, '0');
-};
 
 const show = (value, format) => (value === undefined || value === null ? '--' : format(value));
 
 function handlePadStatus(status) {
   if (status.running !== undefined) beltRunning = status.running;
   $('m-speed').textContent = show(status.speedKmh, (v) => v.toFixed(1));
-  $('m-dist').textContent = show(status.distKm, (v) => v.toFixed(2));
-  $('m-kcal').textContent = show(status.energyKcal, String);
-  $('m-time').textContent = show(status.timeSec, mmss);
+  lastPadValues = { distKm: status.distKm, timeSec: status.timeSec, kcal: status.energyKcal };
+  trackWalk(status);
+  renderTotals();
   // A pad that reports heart rate itself still loses to a real band.
   if (status.heartRate && !hrm.connected) $('hr-bpm').textContent = String(status.heartRate);
   renderBelt();
@@ -249,6 +251,8 @@ async function connectPadFlow(anyDevice) {
       pad.label + (pad.monitorOnly ? ' · quiet' : '') + (pad.verified ? '' : ' · unverified'),
       pad.verified ? 'ok' : 'warn');
     renderPadConnection(true);
+    // A restored walk must not be ended as idle the moment telemetry arrives.
+    lastMovingAt = Date.now();
     acquireWakeLock();
   } catch (err) {
     pad = null;
@@ -286,6 +290,7 @@ async function startBelt() {
     await pad.start();
     startCommandAt = performance.now();
     beltRunning = true;
+    if (!activeWalk) beginWalk();
     noteUserSpeedChange();
     await sendTargetSpeed();
   } catch (err) {
@@ -302,6 +307,8 @@ async function stopBelt() {
     startCommandAt = -Infinity;
     beltRunning = false;
     lastSentSpeed = null;
+    lastStopAt = Date.now();
+    endWalk('stopped');
   } catch (err) {
     fail('pad', err);
   }
@@ -413,6 +420,7 @@ hrm.onMeasurement = (reading) => {
   const at = performance.now();
   hrReadings.push({ at, bpm: reading.bpm, contact: reading.contact });
   while (hrReadings.length && at - hrReadings[0].at > HR_KEEP_MS) hrReadings.shift();
+  if (activeWalk) addHeartRate(activeWalk, reading.bpm, Date.now(), zone);
   renderHrZone(reading.bpm);
 };
 
@@ -766,6 +774,222 @@ function initPacer() {
   renderZone();
 }
 
+/* ── walk sessions ────────────────────────────────────── */
+
+// The walk in progress, saved every few seconds and whenever the page hides
+// so an iOS reload can resume it, and the history of finished walks. Both
+// live only in this browser's local storage.
+const ACTIVE_WALK_KEY = 'walkActive';
+const HISTORY_KEY = 'walkHistory';
+const WALK_SAVE_MS = 5000;
+let activeWalk = null;
+let lastRecord = null;
+let lastPadValues = {};
+let lastMovingAt = 0;
+let walkSaveTimer = null;
+// After Stop the belt keeps moving for a few seconds while it slows down;
+// that must not read as a new walk started from the remote.
+const STOP_SETTLE_MS = 15000;
+let lastStopAt = -Infinity;
+let history = [];
+
+function readStore(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    log('walk', 'could not save ' + key, err);
+  }
+}
+
+function removeStore(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch { /* nothing to remove */ }
+}
+
+const formatDuration = (totalSec) => {
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const ss = String(seconds).padStart(2, '0');
+  return hours > 0 ? hours + ':' + String(minutes).padStart(2, '0') + ':' + ss : minutes + ':' + ss;
+};
+
+const describeRecord = (record) =>
+  formatDuration(record.durationSec) + ' · ' + record.distKm.toFixed(2) + ' km · ' + record.kcal + ' kcal';
+
+// Distance, time and calories on the walk screen: the walk in progress, else
+// the walk just finished, else whatever the pad reports.
+function renderTotals() {
+  let values = lastPadValues;
+  if (activeWalk) values = walkTotals(activeWalk);
+  else if (lastRecord) values = { distKm: lastRecord.distKm, timeSec: lastRecord.durationSec, kcal: lastRecord.kcal };
+  $('m-dist').textContent = show(values.distKm, (v) => v.toFixed(2));
+  $('m-time').textContent = show(values.timeSec, formatDuration);
+  $('m-kcal').textContent = show(values.kcal, String);
+}
+
+function saveActiveWalk() {
+  if (!activeWalk) return;
+  activeWalk.savedAt = Date.now();
+  writeStore(ACTIVE_WALK_KEY, JSON.stringify(activeWalk));
+}
+
+function startWalkSaving() {
+  if (walkSaveTimer === null) walkSaveTimer = setInterval(saveActiveWalk, WALK_SAVE_MS);
+}
+
+function beginWalk() {
+  activeWalk = newWalk(Date.now(), lastPadValues);
+  lastMovingAt = Date.now();
+  lastRecord = null;
+  $('last-walk').hidden = true;
+  startWalkSaving();
+  saveActiveWalk();
+  log('walk', 'started');
+}
+
+function endWalk(reason) {
+  if (!activeWalk) return;
+  const record = summarizeWalk(activeWalk, Date.now(), zone);
+  activeWalk = null;
+  if (walkSaveTimer !== null) {
+    clearInterval(walkSaveTimer);
+    walkSaveTimer = null;
+  }
+  removeStore(ACTIVE_WALK_KEY);
+  $('resume-banner').hidden = true;
+  // The screen keeps showing the walk just finished, saved or not.
+  lastRecord = record;
+  if (!isWorthSaving(record)) {
+    log('walk', 'ended (' + reason + '); under a minute, not saved');
+    renderTotals();
+    return;
+  }
+  history = addToHistory(history, record);
+  writeStore(HISTORY_KEY, JSON.stringify(history));
+  log('walk', 'saved (' + reason + '): ' + describeRecord(record));
+  $('last-walk').textContent = 'Saved: ' + describeRecord(record) + ' · History';
+  $('last-walk').hidden = false;
+  renderTotals();
+  renderHistory();
+}
+
+// Called for every pad telemetry record.
+function trackWalk(status) {
+  const now = Date.now();
+  if (!activeWalk) {
+    // Started from the remote: the belt moves with no walk recorded yet.
+    if (!(status.speedKmh > 0) || now - lastStopAt < STOP_SETTLE_MS) return;
+    beginWalk();
+  }
+  applyTelemetry(activeWalk, lastPadValues);
+  $('resume-banner').hidden = true;
+  if (status.speedKmh > 0) {
+    lastMovingAt = now;
+  } else if (!beltLooksRunning() && now - lastMovingAt > IDLE_END_MS) {
+    endWalk('belt idle for two minutes');
+  }
+}
+
+function restoreWalk() {
+  const raw = readStore(ACTIVE_WALK_KEY);
+  if (!raw) return;
+  const { walk, stale } = parseActiveWalk(raw, Date.now());
+  if (!walk) {
+    removeStore(ACTIVE_WALK_KEY);
+    log('walk', 'the saved walk was unreadable and was discarded');
+    return;
+  }
+  activeWalk = walk;
+  if (stale) {
+    endWalk('restored after more than six hours');
+    return;
+  }
+  lastMovingAt = Date.now();
+  startWalkSaving();
+  const started = new Date(walk.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const totals = walkTotals(walk);
+  $('resume-text').textContent = 'Walk from ' + started + ' restored: ' +
+    formatDuration(totals.timeSec) + ' · ' + totals.distKm.toFixed(2) + ' km · ' + totals.kcal +
+    ' kcal. Tap the treadmill icon to continue it.';
+  $('resume-banner').hidden = false;
+  renderTotals();
+  log('walk', 'restored the walk from ' + started);
+}
+
+function renderHistory() {
+  const week = weekSummary(history, Date.now());
+  $('week-walks').textContent = String(week.walks);
+  $('week-km').textContent = week.distKm.toFixed(1);
+  $('week-time').textContent = formatDuration(week.durationSec);
+  $('week-kcal').textContent = String(week.kcal);
+  $('week-zone').textContent = week.hrSec > 0
+    ? formatDuration(week.zoneSec) + ' in your fat-burn zone (' +
+      Math.round((week.zoneSec * 100) / week.hrSec) + '% of the time your heart rate was measured).'
+    : '';
+  setBadge($('history-count'), String(history.length));
+
+  const list = $('history-list');
+  list.textContent = '';
+  for (const record of history) {
+    const started = new Date(record.startedAt);
+    const when = document.createElement('b');
+    when.textContent = started.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) +
+      ' · ' + started.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const duration = document.createElement('span');
+    duration.textContent = formatDuration(record.durationSec);
+    const top = document.createElement('div');
+    top.className = 'h-top';
+    top.append(when, duration);
+
+    const bits = [record.distKm.toFixed(2) + ' km', record.kcal + ' kcal'];
+    if (record.avgHr !== null) bits.push('♥ avg ' + record.avgHr + ', max ' + record.maxHr);
+    if (record.zoneSec !== null && record.hrSec > 0) {
+      bits.push(Math.round((record.zoneSec * 100) / record.hrSec) + '% in zone');
+    }
+    const sub = document.createElement('div');
+    sub.className = 'h-sub';
+    sub.textContent = bits.join(' · ');
+
+    const item = document.createElement('li');
+    item.append(top, sub);
+    list.append(item);
+  }
+  $('history-empty').hidden = history.length > 0;
+  $('history-clear').disabled = history.length === 0;
+}
+
+$('resume-end').addEventListener('click', () => endWalk('ended after restore'));
+$('last-walk').addEventListener('click', () => showPanel('history'));
+$('history-clear').addEventListener('click', () => {
+  if (!confirm('Delete all ' + history.length + ' saved walks? This cannot be undone.')) return;
+  history = [];
+  removeStore(HISTORY_KEY);
+  renderHistory();
+  log('walk', 'history deleted');
+});
+
+// Save on the way out: iOS freezes or reloads a hidden page without warning.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveActiveWalk();
+});
+window.addEventListener('pagehide', saveActiveWalk);
+
+function initSessions() {
+  history = parseHistory(readStore(HISTORY_KEY));
+  renderHistory();
+  restoreWalk();
+}
+
 /* ── help toggles ─────────────────────────────────────── */
 
 for (const btn of document.querySelectorAll('.help-btn')) {
@@ -813,4 +1037,5 @@ setInterval(renderClock, 15000);
 renderPadConnection(false);
 renderHrConnection(false);
 initPacer();
+initSessions();
 log('ui', 'ready');
