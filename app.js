@@ -13,16 +13,20 @@ import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b16-hr-zone';
+const BUILD = 'b17-design-b';
 
 const $ = (id) => document.getElementById(id);
-const presetButtons = [...document.querySelectorAll('.btn-preset')];
+const presetButtons = [...document.querySelectorAll('.preset')];
+// Without Web Bluetooth (Safari, Firefox) nothing that connects may be enabled,
+// whatever later renders decide.
+const BLE = hasWebBluetooth();
 
 let pad = null;
 const hrm = new HeartRateMonitor();
 // Replaced by the pad's own advertised range the moment one connects.
 const DEFAULT_RANGE = { min: 1.0, max: 6.0, step: 0.1 };
 let targetSpeed = DEFAULT_RANGE.min;
+// What the pad's telemetry says: moving or not. Drives pacing and writes.
 let beltRunning = false;
 
 const range = () => (pad && pad.speedRange ? pad.speedRange : DEFAULT_RANGE);
@@ -93,6 +97,17 @@ function setBadge(el, text, kind) {
   el.className = 'badge' + (kind ? ' badge-' + kind : '');
 }
 
+// Header device icon: 'off' | 'busy' | 'on'. The ring is the visual state, so
+// the accessible label carries the same information.
+function renderDevice(btn, state, what) {
+  btn.classList.toggle('is-busy', state === 'busy');
+  btn.classList.toggle('is-on', state === 'on');
+  btn.disabled = state === 'busy' || !BLE;
+  const suffix = state === 'on' ? ': connected, tap to disconnect'
+    : state === 'busy' ? ': connecting' : ': tap to connect';
+  btn.setAttribute('aria-label', what + suffix);
+}
+
 function fail(scope, err) {
   // A dismissed device chooser is a normal outcome, not an error worth shouting about.
   if (err && err.name === 'NotFoundError') {
@@ -105,16 +120,20 @@ function fail(scope, err) {
 
 /* ── environment check ────────────────────────────────── */
 
-if (hasWebBluetooth()) {
-  setBadge($('env-badge'), 'Web BLE ready', 'ok');
+if (BLE) {
   log('env', 'build ' + BUILD + '; navigator.bluetooth present; ua=' + navigator.userAgent);
 } else {
-  setBadge($('env-badge'), 'no Web BLE', 'err');
   $('env-warning').hidden = false;
-  for (const btn of document.querySelectorAll('.btn')) btn.disabled = true;
+  for (const btn of document.querySelectorAll('.btn, .dev, .ctl, .start')) btn.disabled = true;
   $('log-copy').disabled = false;
   $('log-clear').disabled = false;
   log('env', 'build ' + BUILD + '; navigator.bluetooth MISSING; ua=' + navigator.userAgent);
+}
+
+/* ── clock ────────────────────────────────────────────── */
+
+function renderClock() {
+  $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 /* ── screen wake lock ─────────────────────────────────── */
@@ -160,22 +179,37 @@ document.addEventListener('visibilitychange', () => {
 
 /* ── treadmill ────────────────────────────────────────── */
 
-const BELT_CONTROLS = ['pad-start', 'pad-stop'];
+// The pad counts down for a few seconds after Start while its telemetry still
+// reads 0 km/h. The one Start/Stop button must offer Stop throughout, so a
+// recent Start command counts as running for the button.
+const START_GRACE_MS = 10000;
+let startCommandAt = -Infinity;
+const beltLooksRunning = () => beltRunning || performance.now() - startCommandAt < START_GRACE_MS;
+
+function renderBelt() {
+  const btn = $('belt-btn');
+  const control = canControl();
+  const running = control && beltLooksRunning();
+  btn.disabled = !control;
+  btn.classList.toggle('is-running', running);
+  $('belt-label').textContent = running ? 'Stop' : 'Start';
+  btn.setAttribute('aria-label', running ? 'Stop the belt' : 'Start the belt');
+}
 
 function renderPadConnection(connected) {
-  $('pad-connect-any').disabled = connected;
+  renderDevice($('pad-btn'), connected ? 'on' : 'off', 'Treadmill');
+  $('pad-connect-any').disabled = connected || !BLE;
   $('pad-monitor').disabled = connected;
-  $('pad-connect').disabled = connected;
-  $('pad-disconnect').disabled = !connected;
-  for (const id of BELT_CONTROLS) $(id).disabled = !canControl();
   if (!connected) {
     cancelPendingSpeed();
     releaseWakeLock();
     lastSentSpeed = null;
-    setBadge($('pad-state'), 'disconnected');
     beltRunning = false;
-    for (const id of ['m-speed', 'm-dist', 'm-steps', 'm-time']) $(id).textContent = '—';
+    startCommandAt = -Infinity;
+    setBadge($('pad-proto'), 'not connected');
+    for (const id of ['m-speed', 'm-dist', 'm-kcal', 'm-time']) $(id).textContent = '--';
   }
+  renderBelt();
   renderSpeed();
 }
 
@@ -185,30 +219,24 @@ const mmss = (totalSec) => {
   return minutes + ':' + String(seconds).padStart(2, '0');
 };
 
-const show = (value, format) => (value === undefined || value === null ? '—' : format(value));
+const show = (value, format) => (value === undefined || value === null ? '--' : format(value));
 
 function handlePadStatus(status) {
-  if (status.running !== undefined) {
-    beltRunning = status.running;
-    setBadge($('pad-state'), beltRunning ? 'belt running' : 'idle', beltRunning ? 'ok' : null);
-  }
+  if (status.running !== undefined) beltRunning = status.running;
   $('m-speed').textContent = show(status.speedKmh, (v) => v.toFixed(1));
   $('m-dist').textContent = show(status.distKm, (v) => v.toFixed(2));
-  $('m-steps').textContent = show(status.steps, String);
+  $('m-kcal').textContent = show(status.energyKcal, String);
   $('m-time').textContent = show(status.timeSec, mmss);
-  // A pad that reports heart rate itself still loses to a real strap.
-  if (status.heartRate && !hrm.connected) {
-    $('hr-bpm').textContent = String(status.heartRate);
-    setBadge($('hr-state'), 'from pad', 'warn');
-  }
+  // A pad that reports heart rate itself still loses to a real band.
+  if (status.heartRate && !hrm.connected) $('hr-bpm').textContent = String(status.heartRate);
+  renderBelt();
 }
 
 // anyDevice lists every nearby device instead of only likely pads; it is the
-// fallback offered inside the help panel.
+// fallback offered inside the settings help.
 async function connectPadFlow(anyDevice) {
-  $('pad-connect').disabled = true;
+  renderDevice($('pad-btn'), 'busy', 'Treadmill');
   $('pad-connect-any').disabled = true;
-  setBadge($('pad-state'), 'connecting…', 'warn');
   try {
     pad = await connectPad({
       anyDevice,
@@ -217,9 +245,9 @@ async function connectPadFlow(anyDevice) {
     targetSpeed = toGrid(pad.speedRange.min);
     pad.onStatus = handlePadStatus;
     pad.onDisconnect = () => { pad = null; renderPadConnection(false); };
-    setBadge($('pad-proto'), pad.label + (pad.verified ? '' : ' · unverified'),
+    setBadge($('pad-proto'),
+      pad.label + (pad.monitorOnly ? ' · quiet' : '') + (pad.verified ? '' : ' · unverified'),
       pad.verified ? 'ok' : 'warn');
-    setBadge($('pad-state'), 'idle', 'ok');
     renderPadConnection(true);
     acquireWakeLock();
   } catch (err) {
@@ -229,44 +257,60 @@ async function connectPadFlow(anyDevice) {
   }
 }
 
-$('pad-connect').addEventListener('click', () => connectPadFlow(false));
-$('pad-connect-any').addEventListener('click', () => connectPadFlow(true));
-
-$('pad-disconnect').addEventListener('click', async () => {
-  try {
-    if (pad) await pad.disconnect();
-  } catch (err) {
-    fail('pad', err);
+$('pad-btn').addEventListener('click', async () => {
+  if (pad && pad.connected) {
+    const warning = beltLooksRunning() ? '\n\nThe belt will keep running at its current speed.' : '';
+    if (!confirm('Disconnect the treadmill?' + warning)) return;
+    try {
+      await pad.disconnect();
+    } catch (err) {
+      fail('pad', err);
+    }
+    pad = null;
+    renderPadConnection(false);
+    return;
   }
-  pad = null;
-  renderPadConnection(false);
+  connectPadFlow(false);
 });
 
-$('pad-start').addEventListener('click', async () => {
+$('pad-connect-any').addEventListener('click', () => {
+  setNavOpen(false);
+  connectPadFlow(true);
+});
+
+async function startBelt() {
   if (!confirm('Start the belt at ' + targetSpeed.toFixed(1) + ' km/h?\n\nStand clear.')) return;
   try {
     cancelPendingSpeed();
     lastSentSpeed = null;
     await pad.start();
+    startCommandAt = performance.now();
     beltRunning = true;
     noteUserSpeedChange();
     await sendTargetSpeed();
-    setBadge($('pad-state'), 'belt running', 'ok');
   } catch (err) {
     fail('pad', err);
   }
-});
+  renderBelt();
+}
 
-$('pad-stop').addEventListener('click', async () => {
+// Stop never asks for confirmation: it has to act on the first tap.
+async function stopBelt() {
   try {
     cancelPendingSpeed();
     await pad.stop();
+    startCommandAt = -Infinity;
     beltRunning = false;
     lastSentSpeed = null;
-    setBadge($('pad-state'), 'stopping…', 'warn');
   } catch (err) {
     fail('pad', err);
   }
+  renderBelt();
+}
+
+$('belt-btn').addEventListener('click', () => {
+  if (beltLooksRunning()) stopBelt();
+  else startBelt();
 });
 
 function renderSpeed() {
@@ -282,7 +326,7 @@ function renderSpeed() {
     btn.classList.toggle('is-active', Math.abs(preset - targetSpeed) < 0.001);
   }
   $('speed-range').textContent = live
-    ? 'Pad accepts ' + min.toFixed(1) + '-' + max.toFixed(1) + ' km/h' +
+    ? 'Pad accepts ' + min.toFixed(1) + '–' + max.toFixed(1) + ' km/h' +
       (pad.speedRangeKnown ? '' : ' (assumed)')
     : '';
 }
@@ -329,8 +373,6 @@ function nudgeSpeed(delta) {
   speedSendTimer = setTimeout(sendTargetSpeed, SPEED_DEBOUNCE_MS);
 }
 
-$('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
-
 // One deliberate tap is one write, so presets skip the debounce; the dedupe
 // in sendTargetSpeed still drops a preset the pad already holds.
 function choosePreset(kmh) {
@@ -345,50 +387,42 @@ function choosePreset(kmh) {
   sendTargetSpeed();
 }
 
+$('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
+$('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 for (const btn of presetButtons) {
   btn.addEventListener('click', () => choosePreset(Number(btn.dataset.speed)));
 }
-$('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
 
 /* ── heart rate ───────────────────────────────────────── */
 
 function renderHrConnection(connected) {
   if (!connected) hrReadings.length = 0;
   syncPacerAvailability();
-  $('hr-connect-any').disabled = connected;
-  $('hr-connect').disabled = connected;
-  $('hr-disconnect').disabled = !connected;
+  renderDevice($('hr-btn'), connected ? 'on' : 'off', 'Heart-rate band');
+  $('hr-connect-any').disabled = connected || !BLE;
   if (!connected) {
-    setBadge($('hr-state'), 'disconnected');
-    $('hr-bpm').textContent = '—';
-    $('hr-bpm').classList.remove('is-live');
-    $('hr-extra').textContent = ' ';
+    $('hr-tag').textContent = '';
+    $('hr-bpm').textContent = '--';
+    renderHrZone();
   }
 }
 
 hrm.onMeasurement = (reading) => {
   $('hr-bpm').textContent = String(reading.bpm);
-  $('hr-bpm').classList.add('is-live');
-  setBadge($('hr-state'), 'live', 'ok');
+  $('hr-tag').textContent = String(reading.bpm);
   const at = performance.now();
   hrReadings.push({ at, bpm: reading.bpm, contact: reading.contact });
   while (hrReadings.length && at - hrReadings[0].at > HR_KEEP_MS) hrReadings.shift();
   renderHrZone(reading.bpm);
-  const bits = [];
-  if (reading.contact) bits.push(reading.contact);
-  if (reading.rr.length) bits.push('RR ' + reading.rr[reading.rr.length - 1] + ' ms');
-  $('hr-extra').textContent = bits.join(' · ') || ' ';
 };
 
 hrm.onDisconnect = () => renderHrConnection(false);
 
 async function connectHrFlow(anyDevice) {
-  $('hr-connect').disabled = true;
+  renderDevice($('hr-btn'), 'busy', 'Heart-rate band');
   $('hr-connect-any').disabled = true;
-  setBadge($('hr-state'), 'connecting…', 'warn');
   try {
     const name = await hrm.connect({ anyDevice });
-    setBadge($('hr-state'), 'waiting for data', 'warn');
     renderHrConnection(true);
     log('hr', 'ready: ' + name);
   } catch (err) {
@@ -397,16 +431,24 @@ async function connectHrFlow(anyDevice) {
   }
 }
 
-$('hr-connect').addEventListener('click', () => connectHrFlow(false));
-$('hr-connect-any').addEventListener('click', () => connectHrFlow(true));
-
-$('hr-disconnect').addEventListener('click', async () => {
-  try {
-    await hrm.disconnect();
-  } catch (err) {
-    fail('hr', err);
+$('hr-btn').addEventListener('click', async () => {
+  if (hrm.connected) {
+    const warning = pacerTimer !== null ? '\n\nHeart-rate pacing will switch off.' : '';
+    if (!confirm('Disconnect the heart-rate band?' + warning)) return;
+    try {
+      await hrm.disconnect();
+    } catch (err) {
+      fail('hr', err);
+    }
+    renderHrConnection(false);
+    return;
   }
-  renderHrConnection(false);
+  connectHrFlow(false);
+});
+
+$('hr-connect-any').addEventListener('click', () => {
+  setNavOpen(false);
+  connectHrFlow(true);
 });
 
 /* ── explorer ─────────────────────────────────────────── */
@@ -534,33 +576,56 @@ function loadZoneSettings() {
   } catch { /* corrupt or unavailable: start blank */ }
 }
 
+// Full status in the settings drawer; the same text on the walk screen while
+// pacing is on, so what the app is doing to the belt is always visible.
 function renderPacerStatus(text, kind) {
-  const el = $('zone-status');
-  el.textContent = text;
-  el.className = 'zone-status' + (kind ? ' is-' + kind : '');
+  const status = $('zone-status');
+  status.textContent = text;
+  status.className = 'zone-status' + (kind ? ' is-' + kind : '');
+  const line = $('pacer-line');
+  line.textContent = text;
+  line.className = 'pacer-line' + (kind ? ' is-' + kind : '');
+  line.hidden = pacerTimer === null || !text;
 }
 
-// Colours the live heart rate against the zone, in the Live card.
+// The ring is 270° of a 100-unit circle; heart rate maps onto it from a floor
+// of 40 bpm up to the estimated maximum.
+const RING_SPAN = 75;
+const RING_FLOOR_BPM = 40;
+const ringPos = (bpm) =>
+  Math.min(1, Math.max(0, (bpm - RING_FLOOR_BPM) / (zone.max - RING_FLOOR_BPM))) * RING_SPAN;
+
+// Colours the live heart rate against the zone and draws the zone band and
+// heart-rate dot on the ring.
 function renderHrZone(bpm) {
   const label = $('hr-zone');
   const big = $('hr-bpm');
+  const band = $('ring-zone');
+  const mark = $('ring-mark');
   big.classList.remove('is-in-zone', 'is-above-zone');
+  mark.setAttribute('visibility', 'hidden');
   if (!zone) {
+    label.textContent = '';
+    band.setAttribute('stroke-dasharray', '0 100');
+    return;
+  }
+  const start = ringPos(zone.low);
+  const length = ringPos(zone.high) - start;
+  band.setAttribute('stroke-dasharray', length.toFixed(2) + ' ' + (100 - length).toFixed(2));
+  band.setAttribute('stroke-dashoffset', (-start).toFixed(2));
+  if (bpm === undefined || !hrm.connected) {
     label.textContent = '';
     return;
   }
-  const band = 'Zone ' + zone.low + '–' + zone.high + ' bpm';
-  if (bpm === undefined || !hrm.connected) {
-    label.textContent = band;
-    return;
-  }
+  mark.setAttribute('stroke-dashoffset', (-ringPos(bpm)).toFixed(2));
+  mark.setAttribute('visibility', 'visible');
   if (bpm > zone.high) {
-    label.textContent = band + ' · above zone';
+    label.textContent = 'above zone';
     big.classList.add('is-above-zone');
   } else if (bpm < zone.low) {
-    label.textContent = band + ' · below zone';
+    label.textContent = 'below zone';
   } else {
-    label.textContent = band + ' · in zone';
+    label.textContent = 'in zone';
     big.classList.add('is-in-zone');
   }
 }
@@ -743,6 +808,8 @@ $('log-copy').addEventListener('click', async () => {
 /* ── init ─────────────────────────────────────────────── */
 
 $('build-tag').textContent = BUILD;
+renderClock();
+setInterval(renderClock, 15000);
 renderPadConnection(false);
 renderHrConnection(false);
 initPacer();

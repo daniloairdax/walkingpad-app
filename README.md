@@ -84,6 +84,7 @@ link; nothing about your devices or workouts leaves the phone.
 ```
 index.html          markup
 app.css             styles
+assets/bg.svg       background scene
 app.js              UI wiring only; never builds a protocol frame
 js/log.js           in-memory session log
 js/ble.js           UUID helpers and the GATT probe
@@ -169,6 +170,7 @@ emergency stop.
       pad carries a heart-rate field in its FTMS telemetry (currently `0`),
       which the app already reads and displays.
 - [ ] **Step count.** The pad sets the step-count feature bit, but FTMS
-      Treadmill Data has no step field; distance is the proxy. Steps may be on
+      Treadmill Data has no step field, so the walk screen shows calories
+      (which the pad does send) alongside distance and time. Steps may be on
       the vendor channel.
-- [ ] Deploy to GitHub Pages and confirm the same flow works in Bluefy on iOS.
+- [x] ~~Deploy to GitHub Pages and confirm the same flow works in Bluefy on iOS.~~

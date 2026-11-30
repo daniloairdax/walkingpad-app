@@ -9,7 +9,7 @@
      Web Bluetooth is a local radio API and is unaffected. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#0f1115" />
+<meta name="theme-color" content="#0b0f14" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>WalkingPad Console</title>
@@ -18,27 +18,145 @@
 </head>
 <body>
 
-<header class="topbar">
-  <button id="menu-btn" class="menu-btn" type="button" aria-label="Menu"
-    aria-expanded="false" aria-controls="nav-drawer">
-    <span class="menu-icon" aria-hidden="true"></span>
+<header class="bar">
+  <!-- Device icons: tap to connect; tap again to disconnect. The ring shows
+       the state: dashed = off, spinning = connecting, green = connected. -->
+  <button id="pad-btn" class="dev" type="button" aria-label="Treadmill: tap to connect">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="15.5" width="20" height="4.5" rx="2.25"/><path d="M17.5 15.5 19.5 5"/><path d="M14.5 5h6.5"/><circle cx="5" cy="17.75" r="0.9" fill="currentColor" stroke="none"/><circle cx="19" cy="17.75" r="0.9" fill="currentColor" stroke="none"/></svg>
   </button>
-  <h1>WalkingPad Console</h1>
-  <span id="env-badge" class="badge badge-warn">checking…</span>
+  <button id="hr-btn" class="dev" type="button" aria-label="Heart-rate band: tap to connect">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6" width="11" height="12" rx="3.5"/><path d="M9 6V2.5h6V6M9 18v3.5h6V18"/><path d="M9 12h1.6l1-2.2 1.6 4.4 1-2.2H15"/></svg>
+    <span id="hr-tag" class="tag"></span>
+  </button>
+  <div class="spacer"></div>
+  <div id="clock" class="clock">--:--</div>
+  <button id="menu-btn" class="icon-btn" type="button" aria-label="Settings"
+    aria-expanded="false" aria-controls="nav-drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+  </button>
 </header>
 
 <div id="drawer-backdrop" class="drawer-backdrop"></div>
-<nav id="nav-drawer" class="drawer" aria-label="Sections">
+<nav id="nav-drawer" class="drawer" aria-label="Settings and sections">
   <div class="drawer-title">WalkingPad Console</div>
   <button class="nav-item is-active" type="button" data-panel="walk" aria-current="page">Walk</button>
   <button class="nav-item" type="button" data-panel="explore">Explore</button>
   <button class="nav-item" type="button" data-panel="log">Log</button>
+
+  <!-- Heart-rate zone: adjusts speed to hold heart rate in a zone. -->
+  <section class="drawer-section">
+    <h3>Heart-rate zone</h3>
+    <div class="row row-check">
+      <label class="switch-row">
+        <span>Adjust speed to keep my heart rate in my fat-burn zone
+          (automatic speed-up stops at 7.5 km/h)</span>
+        <input type="checkbox" role="switch" id="zone-on" class="switch" autocomplete="off" disabled />
+      </label>
+      <button type="button" class="help-btn" aria-expanded="false" aria-controls="zone-help"
+        aria-label="How heart-rate zone pacing works">?</button>
+    </div>
+    <div id="zone-help" class="help-text" hidden>
+      <p>
+        Your fat-burn zone is 60–70% of your maximum heart rate. The maximum is
+        estimated from age and sex (208 − 0.7 × age for men, 206 − 0.88 × age
+        for women) and can be off by about 10 bpm for an individual.
+      </p>
+      <p>
+        The app averages your heart rate over 10 seconds. Above the zone it
+        slows the belt by 0.3 km/h; below the zone it speeds up by 0.2 km/h,
+        but never above 7.5 km/h on its own. After any change it waits 45
+        seconds for your pulse to respond. It never starts or stops the belt,
+        and if the heart-rate signal drops out it does nothing.
+      </p>
+      <p>
+        <strong>Stop the belt before stepping off.</strong> With the band still
+        on, your heart rate falls and the app would slowly speed the belt up.
+      </p>
+      <p>
+        Available only while a heart-rate band is connected, and with the pad
+        connected with control (not Quiet mode). If the band disconnects,
+        pacing switches itself off. It is off each time you open the app.
+      </p>
+    </div>
+    <div class="row zone-inputs">
+      <label class="field-inline">
+        <span>Age</span>
+        <input id="zone-age" type="number" inputmode="numeric" min="15" max="100" step="1"
+          placeholder="e.g. 35" />
+      </label>
+      <label class="field-inline">
+        <span>Sex</span>
+        <select id="zone-sex">
+          <option value="">Choose…</option>
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+        </select>
+      </label>
+    </div>
+    <p id="zone-text" class="hint"></p>
+    <p id="zone-status" class="zone-status"></p>
+  </section>
+
+  <section class="drawer-section">
+    <h3>Treadmill <span id="pad-proto" class="badge">not connected</span></h3>
+    <div class="row">
+      <label class="switch-row">
+        <span>Quiet mode: watch stats only, never send commands to the pad.
+          Choose before connecting the pad.</span>
+        <input type="checkbox" role="switch" id="pad-monitor" class="switch" />
+      </label>
+    </div>
+    <p id="speed-range" class="hint"></p>
+    <div class="row row-check">
+      <span class="help-label">Pad not listed or won't connect?</span>
+      <button type="button" class="help-btn" aria-expanded="false" aria-controls="pad-help"
+        aria-label="Help connecting the treadmill">?</button>
+    </div>
+    <div id="pad-help" class="help-text" hidden>
+      <p>
+        Only one app can hold the pad at a time. Close the FitShow app fully,
+        and if it still won't appear, put the phone that ran FitShow in
+        Airplane mode; closing the app is not enough on iOS.
+      </p>
+      <p>
+        Make sure the pad is switched on and nearby. Still not listed? Search
+        every nearby device and pick the one named FS-…
+      </p>
+      <button id="pad-connect-any" class="btn btn-search">Search all nearby devices</button>
+    </div>
+    <p class="hint">Keep the pad's remote within reach — it is your real stop button.</p>
+  </section>
+
+  <section class="drawer-section">
+    <h3>Heart-rate band</h3>
+    <div class="row row-check">
+      <span class="help-label">Band not listed or won't connect?</span>
+      <button type="button" class="help-btn" aria-expanded="false" aria-controls="hr-help"
+        aria-label="Help connecting a heart-rate band">?</button>
+    </div>
+    <div id="hr-help" class="help-text" hidden>
+      <p>
+        Fitness bands only send standard heart rate while their heart-rate
+        broadcast or sharing mode is on. Turn it on in the band's own app
+        (Mi Fitness for current Xiaomi bands, Zepp Life for older Mi Bands) or
+        on the band itself. Some bands only broadcast during a workout.
+      </p>
+      <p>
+        If the band connects and then drops at once, your phone is probably
+        still holding it. Put the phone in Airplane mode; closing the app is
+        not enough on iOS.
+      </p>
+      <p>Still not listed? Search every nearby device and pick your band.</p>
+      <button id="hr-connect-any" class="btn btn-search">Search all nearby devices</button>
+    </div>
+  </section>
+
   <div class="drawer-foot">build <span id="build-tag"></span></div>
 </nav>
 
 <main>
   <!-- ───────────────── WALK ───────────────── -->
-  <section class="panel is-active" data-panel="walk">
+  <section class="panel walk is-active" data-panel="walk">
 
     <div id="env-warning" class="card card-warn" hidden>
       <h2>Web Bluetooth unavailable</h2>
@@ -49,186 +167,48 @@
       </p>
     </div>
 
-    <!-- Live readings first: what you glance at while walking. -->
-    <div class="card">
-      <div class="card-head">
-        <h2>Live</h2>
-        <span id="pad-state" class="badge">disconnected</span>
-      </div>
-
-      <div class="metrics">
-        <div class="metric"><span id="m-speed" class="metric-val">—</span><span class="metric-unit">km/h</span><span class="metric-label">speed</span></div>
-        <div class="metric"><span id="m-dist" class="metric-val">—</span><span class="metric-unit">km</span><span class="metric-label">distance</span></div>
-        <div class="metric"><span id="m-steps" class="metric-val">—</span><span class="metric-unit">&nbsp;</span><span class="metric-label">steps</span></div>
-        <div class="metric"><span id="m-time" class="metric-val">—</span><span class="metric-unit">&nbsp;</span><span class="metric-label">time</span></div>
-      </div>
-
-      <div class="hr-line">
-        <div class="hr-display">
-          <span id="hr-bpm" class="hr-bpm">—</span>
-          <span class="hr-unit">bpm</span>
-        </div>
-        <span id="hr-state" class="badge">disconnected</span>
-      </div>
-      <div id="hr-extra" class="hint hr-extra">&nbsp;</div>
-      <div id="hr-zone" class="hint hr-zone"></div>
-    </div>
-
-    <!-- Belt control. -->
-    <div class="card">
-      <h2>Control</h2>
-
-      <p class="safety">
-        <strong>Safety:</strong> stand clear of the belt before starting. Keep the
-        physical remote within reach — it is your real stop button.
-      </p>
-
-      <div class="row">
-        <button id="pad-start" class="btn btn-go" disabled>Start belt</button>
-        <button id="pad-stop" class="btn btn-stop" disabled>Stop belt</button>
-      </div>
-
-      <div class="row presets">
-        <button class="btn btn-preset" data-speed="4" disabled>4 km/h</button>
-        <button class="btn btn-preset" data-speed="5" disabled>5 km/h</button>
-        <button class="btn btn-preset" data-speed="6" disabled>6 km/h</button>
-      </div>
-
-      <div class="row row-speed">
-        <button id="speed-down" class="btn btn-step" disabled>&minus;0.5</button>
-        <output id="speed-target" class="speed-readout">1.0</output>
-        <button id="speed-up" class="btn btn-step" disabled>+0.5</button>
-      </div>
-      <p class="hint">Target speed, km/h. Sent only while the belt is running.<br><span id="speed-range"></span></p>
-    </div>
-
-    <!-- Heart-rate zone: adjusts speed to hold heart rate in a zone. -->
-    <div class="card">
-      <h2>Heart-rate zone</h2>
-
-      <div class="row row-check">
-        <label class="switch-row">
-          <span>Adjust speed to keep my heart rate in my fat-burn zone (automatic speed-up stops at 7.5 km/h)</span>
-          <input type="checkbox" role="switch" id="zone-on" class="switch" autocomplete="off" disabled />
-        </label>
-        <button type="button" class="help-btn" aria-expanded="false" aria-controls="zone-help"
-          aria-label="How heart-rate zone pacing works">?</button>
-      </div>
-      <div id="zone-help" class="help-text" hidden>
-        <p>
-          Your fat-burn zone is 60–70% of your maximum heart rate. The maximum is
-          estimated from age and sex (208 − 0.7 × age for men, 206 − 0.88 × age
-          for women) and can be off by about 10 bpm for an individual.
-        </p>
-        <p>
-          The app averages your heart rate over 10 seconds. Above the zone it
-          slows the belt by 0.3 km/h; below the zone it speeds up by 0.2 km/h,
-          but never above 7.5 km/h on its own. After any change it waits 45
-          seconds for your pulse to respond. It never starts or stops the belt,
-          and if the heart-rate signal drops out it does nothing.
-        </p>
-        <p>
-          <strong>Stop the belt before stepping off.</strong> With the band still
-          on, your heart rate falls and the app would slowly speed the belt up.
-        </p>
-        <p>
-          Available only while a heart-rate band is connected, and with the pad
-          connected with control (not Quiet mode). If the band disconnects,
-          pacing switches itself off. It is off each time you open the app.
-        </p>
-      </div>
-
-      <div class="row zone-inputs">
-        <label class="field-inline">
-          <span>Age</span>
-          <input id="zone-age" type="number" inputmode="numeric" min="15" max="100" step="1"
-            placeholder="e.g. 35" />
-        </label>
-        <label class="field-inline">
-          <span>Sex</span>
-          <select id="zone-sex">
-            <option value="">Choose…</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-          </select>
-        </label>
-      </div>
-      <p id="zone-text" class="hint"></p>
-      <p id="zone-status" class="zone-status"></p>
-    </div>
-
-    <!-- Connections: set up once, then left alone. -->
-    <div class="card">
-      <h2>Connections</h2>
-
-      <div class="conn-head">
-        <span class="conn-label">Treadmill</span>
-        <span id="pad-proto" class="badge">protocol unknown</span>
-      </div>
-      <div class="row">
-        <button id="pad-connect" class="btn btn-primary">Connect pad</button>
-        <button id="pad-disconnect" class="btn" disabled>Disconnect</button>
-      </div>
-      <div class="row row-check">
-        <span class="help-label">Pad not listed or won't connect?</span>
-        <button type="button" class="help-btn" aria-expanded="false" aria-controls="pad-help"
-          aria-label="Help connecting the treadmill">?</button>
-      </div>
-      <div id="pad-help" class="help-text" hidden>
-        <p>
-          Only one app can hold the pad at a time. Close the FitShow app fully,
-          and if it still won't appear, put the phone that ran FitShow in
-          Airplane mode; closing the app is not enough on iOS.
-        </p>
-        <p>
-          Make sure the pad is switched on and nearby. Still not listed? Search
-          every nearby device and pick the one named FS-…
-        </p>
-        <button id="pad-connect-any" class="btn btn-search">Search all nearby devices</button>
-      </div>
-
-      <div class="hr-rule"></div>
-
-      <div class="conn-head">
-        <span class="conn-label">Heart rate</span>
-      </div>
-      <div class="row">
-        <button id="hr-connect" class="btn btn-primary">Connect strap</button>
-        <button id="hr-disconnect" class="btn" disabled>Disconnect</button>
-      </div>
-      <div class="row row-check">
-        <span class="help-label">Band not listed or won't connect?</span>
-        <button type="button" class="help-btn" aria-expanded="false" aria-controls="hr-help"
-          aria-label="Help connecting a heart-rate band">?</button>
-      </div>
-      <div id="hr-help" class="help-text" hidden>
-        <p>
-          Fitness bands only send standard heart rate while their heart-rate
-          broadcast or sharing mode is on. Turn it on in the band's own app
-          (Mi Fitness for current Xiaomi bands, Zepp Life for older Mi Bands) or
-          on the band itself. Some bands only broadcast during a workout.
-        </p>
-        <p>
-          If the band connects and then drops at once, your phone is probably
-          still holding it. Put the phone in Airplane mode; closing the app is
-          not enough on iOS.
-        </p>
-        <p>
-          Still not listed? Search every nearby device and pick your band.
-        </p>
-        <button id="hr-connect-any" class="btn btn-search">Search all nearby devices</button>
-      </div>
-
-      <div class="hr-rule"></div>
-
-      <div class="row">
-        <label class="switch-row">
-          <span>Quiet mode: watch stats only, never send commands to the pad.
-            Choose before connecting the pad.</span>
-          <input type="checkbox" role="switch" id="pad-monitor" class="switch" />
-        </label>
+    <div class="gauge">
+      <!-- 270° ring: green band = fat-burn zone, red dot = current heart rate. -->
+      <svg class="ring" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+        <circle class="track" cx="50" cy="50" r="44" stroke-width="5" pathLength="100"
+          stroke-dasharray="75 25" stroke-linecap="round" />
+        <circle id="ring-zone" class="zone" cx="50" cy="50" r="44" stroke-width="5" pathLength="100"
+          stroke-dasharray="0 100" />
+        <circle id="ring-mark" class="mark" cx="50" cy="50" r="44" stroke-width="9" pathLength="100"
+          stroke-dasharray="0.1 99.9" stroke-linecap="round" />
+      </svg>
+      <div class="inner">
+        <span id="m-speed" class="num">--</span>
+        <span class="unit">km/h · target <b id="speed-target">1.0</b></span>
+        <span class="hr">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.6 4.5 7 4.5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.4 0 5.6 3.4 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>
+          <b id="hr-bpm" class="bpm">--</b>
+          <span id="hr-zone" class="hr-zone"></span>
+        </span>
       </div>
     </div>
+
+    <div class="line">
+      <span><b id="m-dist">--</b> km</span><i>·</i>
+      <span><b id="m-time">--</b></span><i>·</i>
+      <span><b id="m-kcal">--</b> kcal</span>
+    </div>
+
+    <p id="pacer-line" class="pacer-line" hidden></p>
+
+    <div class="speedctl">
+      <button id="speed-down" class="ctl step" type="button" disabled aria-label="Slower by 0.5 km/h">−</button>
+      <button class="ctl preset" type="button" data-speed="4" disabled>4</button>
+      <button class="ctl preset" type="button" data-speed="5" disabled>5</button>
+      <button class="ctl preset" type="button" data-speed="6" disabled>6</button>
+      <button id="speed-up" class="ctl step" type="button" disabled aria-label="Faster by 0.5 km/h">+</button>
+    </div>
+
+    <button id="belt-btn" class="start" type="button" disabled aria-label="Start the belt">
+      <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+      <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      <span id="belt-label">Start</span>
+    </button>
   </section>
 
   <!-- ───────────────── EXPLORE ───────────────── -->
@@ -281,7 +261,7 @@
 <!-- No cache-busting query here on purpose: versioning only the entry
      module would let a fresh app.js import a stale js/*.js that lacks a
      newly added export, breaking the page outright. Either every module
-     is versioned together or none is; the build tag in the header tells
+     is versioned together or none is; the build tag in the menu tells
      you which copy you are running. -->
 <script type="module" src="app.js"></script>
 </body>
