@@ -1,11 +1,19 @@
 // Append-only in-memory log. Everything BLE-related funnels through here so a
 // session can be copied off the phone in one piece.
 
-const MAX_LINES = 2000;
+// Telemetry and heart rate are summarised every few seconds, so this holds
+// well over an hour of walking.
+const MAX_LINES = 5000;
 const lines = [];
 const listeners = new Set();
 
-const stamp = () => new Date().toISOString().slice(11, 23);
+// Local time, so log lines match the clock on screen and the walk history.
+const pad2 = (n) => String(n).padStart(2, '0');
+const stamp = () => {
+  const d = new Date();
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) +
+    '.' + String(d.getMilliseconds()).padStart(3, '0');
+};
 
 function safeJson(value) {
   if (value instanceof Error) return value.name + ': ' + value.message;

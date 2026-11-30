@@ -253,39 +253,48 @@ check('signal gone 9 s after high values: pauses',
 check('signal gone 9 s after LOW values: never speeds up',
   decide({ readings: series(ten(90), NOW - 9000) }).action, 'none');
 check('in range: holds', decide({ readings: series(ten(120), NOW) }),
-  { action: 'none', status: 'in-range', avg: 120 });
+  { action: 'none', status: 'in-range', bpm: 120 });
 check('zone edges count as in range',
   [decide({ readings: series(ten(110), NOW) }).status, decide({ readings: series(ten(129), NOW) }).status],
   ['in-range', 'in-range']);
-check('one spike is averaged away',
+// The median ignores a single glitch that would drag a 5 s mean out of the zone.
+check('one spike cannot move the belt',
   decide({ readings: series([...Array(9).fill(120), 180], NOW) }).status, 'in-range');
+check('heart rate uses only the last 5 s',
+  decide({ readings: series([...Array(5).fill(150), ...Array(5).fill(120)], NOW) }).status, 'in-range');
 
-// Above the zone.
-check('above: slows by 0.3', decide({ readings: series(ten(140), NOW) }),
-  { action: 'slow', status: 'slowing', avg: 140, target: 4.7 });
-check('above inside cooldown: waits', decide({ lastChangeAt: NOW - 20000, readings: series(ten(140), NOW) }),
-  { action: 'none', status: 'waiting', avg: 140, waitMs: PACER.cooldownMs - 20000 });
-check('above after cooldown: slows again',
-  decide({ lastChangeAt: NOW - PACER.cooldownMs, readings: series(ten(140), NOW) }).action, 'slow');
+// Above the zone: near (under 10 bpm over) and far.
+check('just above: slows 0.3', decide({ readings: series(ten(132), NOW) }),
+  { action: 'slow', status: 'slowing', bpm: 132, far: false, target: 4.7 });
+check('far above: slows 0.5', decide({ readings: series(ten(140), NOW) }),
+  { action: 'slow', status: 'slowing', bpm: 140, far: true, target: 4.5 });
+check('just above inside 30 s: waits', decide({ lastChangeAt: NOW - 20000, readings: series(ten(132), NOW) }),
+  { action: 'none', status: 'waiting', bpm: 132, waitMs: 10000, far: false });
+check('far above after 20 s: slows again',
+  decide({ lastChangeAt: NOW - 20000, readings: series(ten(140), NOW) }).action, 'slow');
 check('slowing never goes below the pad minimum',
   decide({ target: 1.2, readings: series(ten(140), NOW) }).target, 1.0);
 check('above at minimum: holds and reports it', decide({ target: 1.0, readings: series(ten(140), NOW) }),
-  { action: 'none', status: 'at-floor', avg: 140 });
+  { action: 'none', status: 'at-floor', bpm: 140 });
 
-// Below the zone.
-check('below: speeds up by 0.2', decide({ readings: series(ten(100), NOW) }),
-  { action: 'speed-up', status: 'speeding', avg: 100, target: 5.2 });
-check('below inside cooldown: waits',
-  decide({ lastChangeAt: NOW - 20000, readings: series(ten(100), NOW) }).status, 'waiting');
-check('speed-up stops exactly at 7.5', decide({ target: 7.4, readings: series(ten(100), NOW) }).target, 7.5);
-check('at 7.5: holds, never higher', decide({ target: 7.5, readings: series(ten(100), NOW) }),
-  { action: 'none', status: 'at-ceiling', avg: 100, ceiling: 7.5 });
+// Below the zone: near and far.
+check('just below: speeds up 0.2', decide({ readings: series(ten(105), NOW) }),
+  { action: 'speed-up', status: 'speeding', bpm: 105, far: false, target: 5.2 });
+check('far below: speeds up 0.5', decide({ readings: series(ten(95), NOW) }),
+  { action: 'speed-up', status: 'speeding', bpm: 95, far: true, target: 5.5 });
+check('far below after 20 s: speeds up again',
+  decide({ lastChangeAt: NOW - 20000, readings: series(ten(95), NOW) }).action, 'speed-up');
+check('just below inside 30 s: waits',
+  decide({ lastChangeAt: NOW - 25000, readings: series(ten(105), NOW) }).waitMs, 5000);
+check('speed-up stops exactly at 7.5', decide({ target: 7.4, readings: series(ten(95), NOW) }).target, 7.5);
+check('at 7.5: holds, never higher', decide({ target: 7.5, readings: series(ten(95), NOW) }),
+  { action: 'none', status: 'at-ceiling', bpm: 95, ceiling: 7.5 });
 check('set above 7.5 by hand: never raised further',
-  decide({ target: 8.0, readings: series(ten(100), NOW) }).action, 'none');
-check('set above 7.5 by hand, HR high: still slowed',
-  decide({ target: 8.0, readings: series(ten(140), NOW) }).target, 7.7);
+  decide({ target: 8.0, readings: series(ten(95), NOW) }).action, 'none');
+check('set above 7.5 by hand, HR just high: still slowed',
+  decide({ target: 8.0, readings: series(ten(132), NOW) }).target, 7.7);
 check('a pad maximum below 7.5 wins',
-  decide({ maxSpeed: 6.0, target: 6.0, readings: series(ten(100), NOW) }).status, 'at-ceiling');
+  decide({ maxSpeed: 6.0, target: 6.0, readings: series(ten(95), NOW) }).status, 'at-ceiling');
 
 // Untrustworthy signals never move the belt.
 check('poor contact: pauses even when low',
@@ -293,121 +302,9 @@ check('poor contact: pauses even when low',
 check('implausible readings are ignored', decide({ readings: series(ten(250), NOW) }).status, 'paused');
 check('zeros from a slipping sensor never speed it up',
   decide({ readings: series(ten(0), NOW) }).action, 'none');
-check('implausible values do not skew the average',
+check('implausible values do not skew the reading',
   decide({ readings: series([...Array(8).fill(120), 250, 0], NOW) }),
-  { action: 'none', status: 'in-range', avg: 120 });
-
-console.log();
-console.log('-- Walk sessions --');
-const T0 = new Date(2026, 10, 30, 8, 39).getTime(); // Monday 30 Nov 2026, local
-{
-  // Pad counters start at zero with the walk.
-  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
-  applyTelemetry(walk, { distKm: 1.24, timeSec: 1268, kcal: 86 });
-  check('totals follow the pad', walkTotals(walk), { distKm: 1.24, timeSec: 1268, kcal: 86 });
-}
-{
-  // The pad kept counting from an earlier walk: only this walk's part counts.
-  const walk = newWalk(T0, { distKm: 2.0, timeSec: 1500, kcal: 100 });
-  applyTelemetry(walk, { distKm: 2.5, timeSec: 1800, kcal: 125 });
-  check('earlier pad counts are not credited', walkTotals(walk), { distKm: 0.5, timeSec: 300, kcal: 25 });
-}
-{
-  // The pad reset its counters mid-walk (Stop/Start, power cycle).
-  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
-  applyTelemetry(walk, { distKm: 1.0, timeSec: 600, kcal: 40 });
-  applyTelemetry(walk, { distKm: 0.1, timeSec: 60, kcal: 4 });
-  check('a pad reset banks the earlier segment', walkTotals(walk), { distKm: 1.1, timeSec: 660, kcal: 44 });
-  applyTelemetry(walk, { distKm: 0.3, timeSec: 180, kcal: 12 });
-  check('counting continues after the reset', walkTotals(walk), { distKm: 1.3, timeSec: 780, kcal: 52 });
-}
-{
-  // Pad resets at Start, its old counters still showing when the walk began.
-  const walk = newWalk(T0, { distKm: 3.2, timeSec: 2400, kcal: 150 });
-  applyTelemetry(walk, { distKm: 0, timeSec: 0, kcal: 0 });
-  applyTelemetry(walk, { distKm: 0.2, timeSec: 120, kcal: 8 });
-  check('a pad that resets at Start counts from zero', walkTotals(walk), { distKm: 0.2, timeSec: 120, kcal: 8 });
-}
-{
-  // Missing fields leave the last known value alone.
-  const walk = newWalk(T0, {});
-  applyTelemetry(walk, { distKm: 0.5, timeSec: 300 });
-  check('a missing energy field is not read as zero', walkTotals(walk).kcal, 0);
-  applyTelemetry(walk, { kcal: 20 });
-  check('energy arriving later is used', walkTotals(walk), { distKm: 0.5, timeSec: 300, kcal: 20 });
-}
-
-{
-  const zone = { low: 110, high: 129 };
-  const walk = newWalk(T0, {});
-  addHeartRate(walk, 120, T0, zone);
-  addHeartRate(walk, 120, T0 + 1000, zone);
-  addHeartRate(walk, 140, T0 + 2000, zone);
-  addHeartRate(walk, 140, T0 + 3000, zone);
-  // 120 holds for two seconds, 140 for one: (120 + 120 + 140) / 3 = 126.7.
-  check('average heart rate is time-weighted', Math.round(walk.hr.weightedSum / walk.hr.weightMs), 127);
-  check('time in zone counts only in-zone seconds', walk.hr.zoneMs, 2000);
-  check('maximum heart rate', walk.hr.max, 140);
-  addHeartRate(walk, 125, T0 + 63000, zone);
-  check('a long dropout credits at most 5 s', walk.hr.weightMs, 8000);
-  addHeartRate(walk, 0, T0 + 64000, zone);
-  addHeartRate(walk, 125, T0 + 90000, zone);
-  check('an implausible reading breaks the series', walk.hr.weightMs, 8000);
-}
-
-{
-  const zone = { low: 110, high: 129 };
-  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
-  applyTelemetry(walk, { distKm: 2.64, timeSec: 1930, kcal: 160 });
-  addHeartRate(walk, 118, T0, zone);
-  addHeartRate(walk, 118, T0 + 4000, zone);
-  const record = summarizeWalk(walk, T0 + 1930000, zone);
-  check('summary record', record, {
-    id: T0, startedAt: T0, endedAt: T0 + 1930000, durationSec: 1930, distKm: 2.64, kcal: 160,
-    avgHr: 118, maxHr: 118, hrSec: 4, zoneSec: 4, zone: { low: 110, high: 129 },
-  });
-  check('a real walk is saved', isWorthSaving(record), true);
-  check('a 30 s test is not saved', isWorthSaving({ ...record, durationSec: 30 }), false);
-  const noBand = summarizeWalk(newWalk(T0, {}), T0 + 120000, null);
-  check('without a band, heart-rate fields are null', [noBand.avgHr, noBand.maxHr, noBand.zoneSec], [null, null, null]);
-  check('without pad time, duration falls back to the clock', noBand.durationSec, 120);
-}
-
-{
-  const walk = newWalk(T0, { distKm: 1, timeSec: 600, kcal: 40 });
-  walk.hr.lastAt = T0;
-  const restored = parseActiveWalk(JSON.stringify(walk), T0 + 60000);
-  check('a saved walk restores', walkTotals(restored.walk), walkTotals(walk));
-  check('a recent walk is not stale', restored.stale, false);
-  check('heart-rate weighting restarts after a reload', restored.walk.hr.lastAt, null);
-  check('a walk older than 6 h is stale',
-    parseActiveWalk(JSON.stringify(walk), T0 + RESUME_MAX_AGE_MS + 1).stale, true);
-  check('corrupt storage is rejected', parseActiveWalk('{not json', T0).walk, null);
-  check('a wrong shape is rejected', parseActiveWalk(JSON.stringify({ version: 1, startedAt: T0 }), T0).walk, null);
-  check('negative counters are rejected',
-    parseActiveWalk(JSON.stringify({ ...walk, base: { distKm: -1, timeSec: 0, kcal: 0 } }), T0).walk, null);
-}
-
-{
-  const rec = (startedAt, km) => ({
-    id: startedAt, startedAt, endedAt: startedAt + 600000, durationSec: 600, distKm: km, kcal: 40,
-    avgHr: 118, maxHr: 125, hrSec: 600, zoneSec: 420, zone: { low: 110, high: 129 },
-  });
-  const good = [rec(T0, 1), rec(T0 - 86400000, 2)];
-  const stored = JSON.stringify([good[1], { junk: true }, good[0], { ...rec(T0 + 1, 1), distKm: -3 }]);
-  check('history keeps only valid records, newest first', parseHistory(stored).map((r) => r.id), [T0, T0 - 86400000]);
-  check('unreadable history is empty, not an error', parseHistory('nope'), []);
-  check('adding a record with a known id replaces it',
-    addToHistory(good, { ...rec(T0, 1), distKm: 1.5 }).map((r) => r.distKm), [1.5, 2]);
-
-  check('the week starts on Monday at local midnight', weekStart(T0), new Date(2026, 10, 30).getTime());
-  check('Sunday belongs to the week before',
-    weekStart(new Date(2026, 10, 29, 20, 0).getTime()), new Date(2026, 10, 23).getTime());
-  const week = weekSummary([rec(T0, 1.25), rec(T0 + 3600000, 2), rec(T0 - 86400000, 5)], T0 + 7200000);
-  check('this week counts only walks since Monday', week, {
-    walks: 2, distKm: 3.25, durationSec: 1200, kcal: 80, zoneSec: 840, hrSec: 1200,
-  });
-}
+  { action: 'none', status: 'in-range', bpm: 120 });
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

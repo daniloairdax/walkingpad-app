@@ -148,6 +148,10 @@ export function parseTreadmillData(view) {
 const hex = (buffer) =>
   [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
 
+// Telemetry arrives once a second; it is logged this often, plus at once
+// when the speed changes or the pad's counters go backwards.
+const DATA_LOG_EVERY_MS = 5000;
+
 export class FtmsTreadmill {
   constructor(device, server) {
     this.id = 'ftms';
@@ -166,6 +170,7 @@ export class FtmsTreadmill {
     this.onStatus = null;
     this.onDisconnect = null;
     this._onData = (event) => this._handleData(event);
+    this._logged = { at: 0, speed: undefined, elapsed: undefined };
     this._onMachineStatus = (event) => this._handleMachineStatus(event);
     this._onControlResponse = (event) => this._handleControlResponse(event);
     this._onGattLost = () => {
@@ -308,7 +313,14 @@ export class FtmsTreadmill {
     if (data.energyKcal !== undefined) parts.push(data.energyKcal + ' kcal');
     if (data.heartRate !== undefined) parts.push(data.heartRate + ' bpm');
     if (data.truncated) parts.push('TRUNCATED');
-    log('data', hex(event.target.value.buffer) + ' | ' + (parts.join(' · ') || 'no fields'));
+    const now = Date.now();
+    const seen = this._logged;
+    const reset = data.elapsedSec !== undefined && seen.elapsed !== undefined && data.elapsedSec < seen.elapsed;
+    if (reset || data.truncated || data.speedKmh !== seen.speed || now - seen.at >= DATA_LOG_EVERY_MS) {
+      log('data', hex(event.target.value.buffer) + ' | ' + (parts.join(' · ') || 'no fields') +
+        (reset ? ' | COUNTERS RESET' : ''));
+      this._logged = { at: now, speed: data.speedKmh, elapsed: data.elapsedSec };
+    }
 
     if (!this.onStatus) return;
     this.onStatus({

@@ -13,6 +13,9 @@ export const HR_SERVICE = '0000180d-0000-1000-8000-00805f9b34fb';
 const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
 const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 const BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb';
+// A band notifies about once a second; logging each reading would flood the
+// log during a walk, so readings are summarised this often instead.
+const HR_LOG_EVERY_MS = 5000;
 
 const CONTACT_STATES = {
   0: 'contact not supported',
@@ -52,11 +55,25 @@ export class HeartRateMonitor {
     this.measureChar = null;
     this.onMeasurement = null;
     this.onDisconnect = null;
+    this._logWindow = { count: 0, min: Infinity, max: -Infinity, at: 0, contact: undefined };
     this._onValue = (event) => {
       const reading = parseMeasurement(event.target.value);
-      log('hr', reading.bpm + ' bpm' +
-        (reading.contact ? ' (' + reading.contact + ')' : '') +
-        (reading.rr.length ? ' rr=' + reading.rr.join(',') + 'ms' : ''));
+      // Summarised every few seconds; logged at once when sensor contact
+      // changes or a value is implausible, since those explain odd pacing.
+      const w = this._logWindow;
+      const now = Date.now();
+      w.count += 1;
+      w.min = Math.min(w.min, reading.bpm);
+      w.max = Math.max(w.max, reading.bpm);
+      const odd = reading.bpm < 40 || reading.bpm > 220;
+      if (odd || reading.contact !== w.contact || now - w.at >= HR_LOG_EVERY_MS) {
+        log('hr', reading.bpm + ' bpm' +
+          (w.count > 1 ? ' (' + w.count + ' readings, ' + w.min + '-' + w.max + ')' : '') +
+          (reading.contact ? ', ' + reading.contact : '') +
+          (reading.rr.length ? ', rr ' + reading.rr.join('/') + ' ms' : '') +
+          (odd ? ', IMPLAUSIBLE' : ''));
+        this._logWindow = { count: 0, min: Infinity, max: -Infinity, at: now, contact: reading.contact };
+      }
       if (this.onMeasurement) this.onMeasurement(reading);
     };
     this._onGattLost = () => {

@@ -106,10 +106,11 @@ regression tests against hardware rather than against assumptions.
 Optional, off every time the app opens, and available only while a
 heart-rate band is connected. Enter age and sex and the app shows a fat-burn
 zone of 60-70% of estimated maximum heart rate (Tanaka for men, Gulati for
-women; about 10 bpm of individual error). When switched on, it averages heart
-rate over 10 seconds: above the zone it slows the belt by 0.3 km/h, below the
-zone it speeds up by 0.2 km/h, and after any change it waits 45 seconds for
-the pulse to respond. Automatic speed-up never exceeds 7.5 km/h (or the pad's
+women; about 10 bpm of individual error). When switched on, it takes the
+median heart rate of the last 5 seconds. Within 10 bpm of the zone it adjusts
+gently (up 0.2 or down 0.3 km/h, at most every 30 s); further out it acts
+sooner and more (0.5 km/h, at most every 20 s). Any manual speed change
+restarts that wait. Automatic speed-up never exceeds 7.5 km/h (or the pad's
 own maximum). It never starts or stops the belt, does nothing when the
 heart-rate signal is missing or implausible, and switches itself off if the
 band disconnects. Stop the belt before stepping off: with the band still on,

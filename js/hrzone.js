@@ -4,7 +4,8 @@
 // decides whether a motor under someone's feet changes speed is unit-tested.
 //
 // The pacer slows the belt when heart rate is above the zone and speeds it up
-// when below, never above PACER.maxAutoKmh (nor the pad's own maximum). It
+// when below - more, and sooner, the further heart rate is from the zone -
+// never above PACER.maxAutoKmh (nor the pad's own maximum). It
 // never starts or stops the belt. When the heart-rate signal is missing or
 // implausible it does nothing, which leaves the speed as it is - a sensor
 // glitch must never be able to speed the belt up.
@@ -36,18 +37,19 @@ export function fatBurnZone(age, sex) {
 }
 
 export const PACER = {
-  // Averaging window: one optical spike must not move the belt.
-  windowMs: 10000,
-  minReadings: 5,
+  // Heart rate is the MEDIAN of this window: responsive, yet one optical
+  // glitch cannot move the belt the way it could skew a mean.
+  windowMs: 5000,
+  minReadings: 3,
   // No reading for this long means the signal is gone.
   staleMs: 8000,
-  // Heart rate lags a speed change by 30-90 s, so wait before judging the
-  // last change. It also caps the pad's beeping at one per interval.
-  cooldownMs: 45000,
-  // Increases are smaller than decreases: being surprised by a faster belt
-  // is worse than by a slower one.
-  stepDownKmh: 0.3,
-  stepUpKmh: 0.2,
+  // At least this far from the zone counts as far: a bigger, sooner step.
+  farBpm: 10,
+  // Near the zone, steps are small and patient so heart rate (which lags a
+  // speed change by 30-90 s) is not overshot; far from it, the response is
+  // bigger and quicker. Slowing is never weaker than speeding up.
+  up: { near: { stepKmh: 0.2, waitMs: 30000 }, far: { stepKmh: 0.5, waitMs: 20000 } },
+  down: { near: { stepKmh: 0.3, waitMs: 30000 }, far: { stepKmh: 0.5, waitMs: 20000 } },
   // The pacer never raises the speed above this on its own.
   maxAutoKmh: 7.5,
   // Outside this a reading is a sensor fault, not a heart rate.
@@ -57,6 +59,12 @@ export const PACER = {
 
 const tenths = (kmh) => Math.round(kmh * 10) / 10;
 const EPSILON = 1e-9;
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
 
 /**
  * Decides what the pacer should do right now.
@@ -71,8 +79,8 @@ const EPSILON = 1e-9;
  * @param {number} input.low           zone floor, bpm
  * @param {number} input.high          zone ceiling, bpm
  * @param {boolean} input.beltRunning
- * @returns {{action: 'none'|'slow'|'speed-up', status: string, avg?: number,
- *   target?: number, waitMs?: number, ceiling?: number}}
+ * @returns {{action: 'none'|'slow'|'speed-up', status: string, bpm?: number,
+ *   target?: number, waitMs?: number, ceiling?: number, far?: boolean}}
  */
 export function decideZoneSpeed(input, settings = PACER) {
   const { readings, now, lastChangeAt, target, minSpeed, maxSpeed, low, high, beltRunning } = input;
@@ -90,26 +98,30 @@ export function decideZoneSpeed(input, settings = PACER) {
     return { action: 'none', status: 'paused' };
   }
 
-  const avg = Math.round(usable.reduce((sum, r) => sum + r.bpm, 0) / usable.length);
-  if (avg >= low && avg <= high) return { action: 'none', status: 'in-range', avg };
+  const bpm = median(usable.map((r) => r.bpm));
+  if (bpm >= low && bpm <= high) return { action: 'none', status: 'in-range', bpm };
 
-  const waitMs = settings.cooldownMs - (now - lastChangeAt);
+  const since = now - lastChangeAt;
 
-  if (avg > high) {
-    if (target <= minSpeed + EPSILON) return { action: 'none', status: 'at-floor', avg };
-    if (waitMs > 0) return { action: 'none', status: 'waiting', avg, waitMs };
+  if (bpm > high) {
+    if (target <= minSpeed + EPSILON) return { action: 'none', status: 'at-floor', bpm };
+    const far = bpm - high >= settings.farBpm;
+    const tier = far ? settings.down.far : settings.down.near;
+    if (since < tier.waitMs) return { action: 'none', status: 'waiting', bpm, waitMs: tier.waitMs - since, far };
     return {
-      action: 'slow', status: 'slowing', avg,
-      target: Math.max(minSpeed, tenths(target - settings.stepDownKmh)),
+      action: 'slow', status: 'slowing', bpm, far,
+      target: Math.max(minSpeed, tenths(target - tier.stepKmh)),
     };
   }
 
   // Below the zone.
   const ceiling = Math.min(maxSpeed, settings.maxAutoKmh);
-  if (target >= ceiling - EPSILON) return { action: 'none', status: 'at-ceiling', avg, ceiling };
-  if (waitMs > 0) return { action: 'none', status: 'waiting', avg, waitMs };
+  if (target >= ceiling - EPSILON) return { action: 'none', status: 'at-ceiling', bpm, ceiling };
+  const far = low - bpm >= settings.farBpm;
+  const tier = far ? settings.up.far : settings.up.near;
+  if (since < tier.waitMs) return { action: 'none', status: 'waiting', bpm, waitMs: tier.waitMs - since, far };
   return {
-    action: 'speed-up', status: 'speeding', avg,
-    target: Math.min(ceiling, tenths(target + settings.stepUpKmh)),
+    action: 'speed-up', status: 'speeding', bpm, far,
+    target: Math.min(ceiling, tenths(target + tier.stepKmh)),
   };
 }

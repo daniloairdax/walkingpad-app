@@ -17,7 +17,7 @@ import {
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b18-sessions';
+const BUILD = 'b19-logs-pacing';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];
@@ -114,15 +114,33 @@ function renderDevice(btn, state, what) {
   btn.setAttribute('aria-label', what + suffix);
 }
 
+// Bluefy rejects a dismissed device chooser with the bare number 2 instead of
+// a NotFoundError (confirmed on Bluefy 3.9.3); both are a normal cancel.
+const isChooserCancel = (err) => (!!err && err.name === 'NotFoundError') || err === 2;
+
+function describeError(err) {
+  if (err && typeof err === 'object' && 'name' in err) {
+    return err.name + ': ' + err.message + (err.code !== undefined ? ' (code ' + err.code + ')' : '');
+  }
+  return typeof err + ' ' + String(err);
+}
+
 function fail(scope, err) {
-  // A dismissed device chooser is a normal outcome, not an error worth shouting about.
-  if (err && err.name === 'NotFoundError') {
-    log(scope, 'device chooser dismissed');
+  if (isChooserCancel(err)) {
+    log(scope, 'device chooser dismissed (' + describeError(err) + ')');
     return;
   }
-  log(scope, 'ERROR', err);
+  log(scope, 'ERROR ' + describeError(err));
   alert(scope + ': ' + (err && err.message ? err.message : String(err)));
 }
+
+// Anything that escapes a handler still reaches the log.
+window.addEventListener('error', (event) => {
+  log('error', (event.message || 'script error') + ' at ' + (event.filename || '?') + ':' + (event.lineno || '?'));
+});
+window.addEventListener('unhandledrejection', (event) => {
+  log('error', 'unhandled rejection: ' + describeError(event.reason));
+});
 
 /* ── environment check ────────────────────────────────── */
 
@@ -134,6 +152,18 @@ if (BLE) {
   $('log-copy').disabled = false;
   $('log-clear').disabled = false;
   log('env', 'build ' + BUILD + '; navigator.bluetooth MISSING; ua=' + navigator.userAgent);
+}
+
+{
+  const navigation = performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+  const has = (fn) => BLE && typeof navigator.bluetooth[fn] === 'function';
+  log('env', 'load type ' + (navigation ? navigation.type : 'unknown') +
+    '; screen ' + screen.width + 'x' + screen.height + ', viewport ' + innerWidth + 'x' + innerHeight +
+    ', ' + (matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait') +
+    '; home-screen app ' + !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) +
+    '; wakeLock ' + ('wakeLock' in navigator) + ', getDevices ' + has('getDevices') +
+    ', setScreenDimEnabled ' + has('setScreenDimEnabled') +
+    '; timezone ' + Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
 /* ── clock ────────────────────────────────────────────── */
@@ -181,6 +211,27 @@ async function releaseWakeLock() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (pad && pad.connected) acquireWakeLock();
+});
+
+// Page lifecycle in the log: how long the app was away and whether the
+// Bluetooth links survived is exactly what explains iOS background trouble.
+let hiddenAt = null;
+document.addEventListener('visibilitychange', () => {
+  const links = 'pad link ' + (pad && pad.connected ? 'up' : 'down') +
+    ', band link ' + (hrm.connected ? 'up' : 'down') +
+    ', walk ' + (activeWalk ? 'active' : 'none') + ', pacing ' + (pacerTimer !== null ? 'on' : 'off');
+  if (document.visibilityState === 'hidden') {
+    hiddenAt = Date.now();
+    log('page', 'hidden; ' + links);
+  } else {
+    const away = hiddenAt === null ? '' : ' after ' + formatDuration(Math.round((Date.now() - hiddenAt) / 1000));
+    log('page', 'visible again' + away + '; ' + links);
+    hiddenAt = null;
+  }
+});
+window.addEventListener('pagehide', (event) => log('page', 'pagehide, persisted ' + event.persisted));
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) log('page', 'shown again from the back-forward cache');
 });
 
 /* ── treadmill ────────────────────────────────────────── */
@@ -283,7 +334,10 @@ $('pad-connect-any').addEventListener('click', () => {
 });
 
 async function startBelt() {
-  if (!confirm('Start the belt at ' + targetSpeed.toFixed(1) + ' km/h?\n\nStand clear.')) return;
+  if (!confirm('Start the belt at ' + targetSpeed.toFixed(1) + ' km/h?\n\nStand clear.')) {
+    log('ui', 'start cancelled');
+    return;
+  }
   try {
     cancelPendingSpeed();
     lastSentSpeed = null;
@@ -371,10 +425,9 @@ function nudgeSpeed(delta) {
   targetSpeed = toGrid(targetSpeed + delta);
   noteUserSpeedChange();
   renderSpeed();
-  if (!beltRunning) {
-    log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
-    return;
-  }
+  log('ui', 'target ' + targetSpeed.toFixed(1) + ' km/h via ' + (delta > 0 ? '+' : '') + delta +
+    (beltRunning ? '' : ' (belt idle, not sent)'));
+  if (!beltRunning) return;
   // Coalesce a burst of taps into a single write of the final value.
   cancelPendingSpeed();
   speedSendTimer = setTimeout(sendTargetSpeed, SPEED_DEBOUNCE_MS);
@@ -387,10 +440,8 @@ function choosePreset(kmh) {
   targetSpeed = toGrid(kmh);
   noteUserSpeedChange();
   renderSpeed();
-  if (!beltRunning) {
-    log('pad', 'target now ' + targetSpeed.toFixed(1) + ' km/h (belt idle, not sent)');
-    return;
-  }
+  log('ui', 'target ' + targetSpeed.toFixed(1) + ' km/h via preset' + (beltRunning ? '' : ' (belt idle, not sent)'));
+  if (!beltRunning) return;
   sendTargetSpeed();
 }
 
@@ -553,6 +604,7 @@ let zone = null;
 let pacerTimer = null;
 let pacerLastChange = -Infinity;
 let pacerOffBecauseBandLost = false;
+let lastPacerStatus = null;
 
 // A speed change the user makes counts for the cooldown, so the pacer gives
 // their heart rate time to respond instead of fighting them.
@@ -665,8 +717,14 @@ function syncPacerAvailability() {
   if (pacerTimer === null) renderPacerStatus(...pacerIdleStatus());
 }
 
+let loggedZone = '';
 function renderZone() {
   zone = readZone();
+  const zoneKey = zone ? zone.low + '-' + zone.high + ' bpm (estimated max ' + zone.max + ')' : 'not set';
+  if (zoneKey !== loggedZone) {
+    log('zone', 'fat-burn zone ' + zoneKey);
+    loggedZone = zoneKey;
+  }
   $('zone-text').textContent = zone
     ? 'Fat-burn zone ' + zone.low + '–' + zone.high + ' bpm (60–70% of an estimated maximum of ' +
       zone.max + ').'
@@ -678,33 +736,33 @@ function renderZone() {
 
 function describePacer(decision) {
   const band = zone.low + '–' + zone.high;
-  const overMax = decision.avg !== undefined && decision.avg >= zone.max;
+  const overMax = decision.bpm !== undefined && decision.bpm >= zone.max;
   const maxWarning = overMax
     ? ' Your heart rate is at or above your estimated maximum: slow down or stop.'
     : '';
-  const above = decision.avg !== undefined && decision.avg > zone.high;
+  const above = decision.bpm !== undefined && decision.bpm > zone.high;
   switch (decision.status) {
     case 'idle':
       return ['Ready. Pacing starts when the belt is running.', null];
     case 'paused':
       return ['Paused: no reliable heart-rate signal, so the speed is left as it is.', 'warn'];
     case 'in-range':
-      return ['Holding: ' + decision.avg + ' bpm, within ' + band + '.', 'ok'];
+      return ['Holding: ' + decision.bpm + ' bpm, within ' + band + '.', 'ok'];
     case 'waiting':
-      return [decision.avg + ' bpm, ' + (above ? 'above ' + zone.high : 'below ' + zone.low) +
+      return [decision.bpm + ' bpm, ' + (above ? 'above ' + zone.high : 'below ' + zone.low) +
         '. Giving your heart rate time to respond (' + Math.ceil(decision.waitMs / 1000) + ' s).' +
         maxWarning, overMax ? 'err' : above ? 'warn' : 'ok'];
     case 'slowing':
-      return [decision.avg + ' bpm, above ' + zone.high + ': slowed to ' + targetSpeed.toFixed(1) +
+      return [decision.bpm + ' bpm, above ' + zone.high + ': slowed to ' + targetSpeed.toFixed(1) +
         ' km/h.' + maxWarning, overMax ? 'err' : 'warn'];
     case 'speeding':
-      return [decision.avg + ' bpm, below ' + zone.low + ': sped up to ' + targetSpeed.toFixed(1) +
+      return [decision.bpm + ' bpm, below ' + zone.low + ': sped up to ' + targetSpeed.toFixed(1) +
         ' km/h.', 'ok'];
     case 'at-floor':
-      return [decision.avg + ' bpm, still above ' + zone.high +
+      return [decision.bpm + ' bpm, still above ' + zone.high +
         ' at the slowest speed. Consider stopping the belt.' + maxWarning, 'err'];
     case 'at-ceiling':
-      return [decision.avg + ' bpm, below ' + zone.low + ' at ' + decision.ceiling.toFixed(1) +
+      return [decision.bpm + ' bpm, below ' + zone.low + ' at ' + decision.ceiling.toFixed(1) +
         ' km/h, the fastest the app will go on its own.', 'ok'];
     default:
       return ['', null];
@@ -734,12 +792,20 @@ function evaluatePacer() {
     const reason = decision.action === 'slow'
       ? ' bpm above ' + zone.high + ': slowing '
       : ' bpm below ' + zone.low + ': speeding up ';
-    log('pacer', decision.avg + reason + targetSpeed.toFixed(1) + ' to ' + next.toFixed(1) + ' km/h');
+    log('pacer', decision.bpm + reason + targetSpeed.toFixed(1) + ' to ' + next.toFixed(1) + ' km/h' +
+      (decision.far ? ' (far from zone: bigger, sooner step)' : ' (near zone: small step)'));
     cancelPendingSpeed();
     targetSpeed = next;
     pacerLastChange = now;
     renderSpeed();
     sendTargetSpeed();
+  }
+  if (decision.status !== lastPacerStatus) {
+    log('pacer', 'status ' + decision.status +
+      (decision.bpm !== undefined ? ', heart rate ' + decision.bpm + ' bpm' : '') +
+      ', zone ' + zone.low + '-' + zone.high + ', target ' + targetSpeed.toFixed(1) + ' km/h' +
+      (decision.waitMs !== undefined ? ', next change allowed in ' + Math.ceil(decision.waitMs / 1000) + ' s' : ''));
+    lastPacerStatus = decision.status;
   }
   renderPacerStatus(...describePacer(decision));
 }
@@ -749,6 +815,7 @@ function setPacerEnabled(on, reason) {
     clearInterval(pacerTimer);
     pacerTimer = null;
   }
+  lastPacerStatus = null;
   if (on) {
     log('pacer', 'on: keeping heart rate within ' + zone.low + '–' + zone.high +
       ' bpm; automatic speed-up stops at ' + PACER.maxAutoKmh.toFixed(1) + ' km/h');
@@ -791,6 +858,8 @@ let walkSaveTimer = null;
 // that must not read as a new walk started from the remote.
 const STOP_SETTLE_MS = 15000;
 let lastStopAt = -Infinity;
+const WALK_LOG_EVERY_MS = 30000;
+let lastWalkLogAt = 0;
 let history = [];
 
 function readStore(key) {
@@ -883,6 +952,18 @@ function endWalk(reason) {
   renderHistory();
 }
 
+function logWalkSnapshot() {
+  const totals = walkTotals(activeWalk);
+  const hr = activeWalk.hr;
+  let heart = '';
+  if (hr.weightMs > 0) {
+    heart = ' · avg ' + Math.round(hr.weightedSum / hr.weightMs) + ' bpm, max ' + hr.max +
+      (zone ? ', ' + Math.round((hr.zoneMs * 100) / hr.weightMs) + '% in zone' : '');
+  }
+  log('walk', formatDuration(totals.timeSec) + ' · ' + totals.distKm.toFixed(2) + ' km · ' +
+    totals.kcal + ' kcal' + heart + ' · target ' + targetSpeed.toFixed(1) + ' km/h');
+}
+
 // Called for every pad telemetry record.
 function trackWalk(status) {
   const now = Date.now();
@@ -891,8 +972,16 @@ function trackWalk(status) {
     if (!(status.speedKmh > 0) || now - lastStopAt < STOP_SETTLE_MS) return;
     beginWalk();
   }
+  if (lastPadValues.timeSec !== undefined && lastPadValues.timeSec < activeWalk.last.timeSec) {
+    log('walk', 'pad counters went back (' + activeWalk.last.timeSec + ' s to ' + lastPadValues.timeSec +
+      ' s); the earlier part of the walk is kept');
+  }
   applyTelemetry(activeWalk, lastPadValues);
   $('resume-banner').hidden = true;
+  if (now - lastWalkLogAt >= WALK_LOG_EVERY_MS) {
+    logWalkSnapshot();
+    lastWalkLogAt = now;
+  }
   if (status.speedKmh > 0) {
     lastMovingAt = now;
   } else if (!beltLooksRunning() && now - lastMovingAt > IDLE_END_MS) {
@@ -923,7 +1012,9 @@ function restoreWalk() {
     ' kcal. Tap the treadmill icon to continue it.';
   $('resume-banner').hidden = false;
   renderTotals();
-  log('walk', 'restored the walk from ' + started);
+  log('walk', 'restored the walk from ' + started + ', last saved ' +
+    formatDuration(Math.max(0, Math.round((Date.now() - walk.savedAt) / 1000))) + ' ago: ' +
+    formatDuration(totals.timeSec) + ' · ' + totals.distKm.toFixed(2) + ' km · ' + totals.kcal + ' kcal');
 }
 
 function renderHistory() {

@@ -63,11 +63,12 @@
         for women) and can be off by about 10 bpm for an individual.
       </p>
       <p>
-        The app averages your heart rate over 10 seconds. Above the zone it
-        slows the belt by 0.3 km/h; below the zone it speeds up by 0.2 km/h,
-        but never above 7.5 km/h on its own. After any change it waits 45
-        seconds for your pulse to respond. It never starts or stops the belt,
-        and if the heart-rate signal drops out it does nothing.
+        The app uses your heart rate over the last 5 seconds (the middle value,
+        so one glitch cannot move the belt). Within 10 bpm of the zone it
+        adjusts gently: up 0.2 or down 0.3 km/h, at most every 30 seconds.
+        Further out it acts sooner and more: 0.5 km/h, at most every 20
+        seconds. It never speeds up above 7.5 km/h on its own, never starts or
+        stops the belt, and if the heart-rate signal drops out it does nothing.
       </p>
       <p>
         <strong>Stop the belt before stepping off.</strong> With the band still
