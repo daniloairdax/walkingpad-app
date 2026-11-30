@@ -12,7 +12,7 @@ import { canonicalUuid } from '../js/ble.js';
 import { maxHeartRate, fatBurnZone, decideZoneSpeed, PACER } from '../js/hrzone.js';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
-  parseActiveWalk, parseHistory, addToHistory, weekStart, weekSummary, RESUME_MAX_AGE_MS,
+  parseActiveWalk, parseHistory, addToHistory, weekStart, weekSummary, recordsFor, RESUME_MAX_AGE_MS,
 } from '../js/session.js';
 
 let failures = 0;
@@ -305,6 +305,126 @@ check('zeros from a slipping sensor never speed it up',
 check('implausible values do not skew the reading',
   decide({ readings: series([...Array(8).fill(120), 250, 0], NOW) }),
   { action: 'none', status: 'in-range', bpm: 120 });
+
+console.log();
+console.log('-- Walk sessions --');
+const T0 = new Date(2026, 10, 30, 8, 39).getTime(); // Monday 30 Nov 2026, local
+{
+  // Pad counters start at zero with the walk.
+  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
+  applyTelemetry(walk, { distKm: 1.24, timeSec: 1268, kcal: 86 });
+  check('totals follow the pad', walkTotals(walk), { distKm: 1.24, timeSec: 1268, kcal: 86 });
+}
+{
+  // The pad kept counting from an earlier walk: only this walk's part counts.
+  const walk = newWalk(T0, { distKm: 2.0, timeSec: 1500, kcal: 100 });
+  applyTelemetry(walk, { distKm: 2.5, timeSec: 1800, kcal: 125 });
+  check('earlier pad counts are not credited', walkTotals(walk), { distKm: 0.5, timeSec: 300, kcal: 25 });
+}
+{
+  // The pad reset its counters mid-walk (Stop/Start, power cycle).
+  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
+  applyTelemetry(walk, { distKm: 1.0, timeSec: 600, kcal: 40 });
+  applyTelemetry(walk, { distKm: 0.1, timeSec: 60, kcal: 4 });
+  check('a pad reset banks the earlier segment', walkTotals(walk), { distKm: 1.1, timeSec: 660, kcal: 44 });
+  applyTelemetry(walk, { distKm: 0.3, timeSec: 180, kcal: 12 });
+  check('counting continues after the reset', walkTotals(walk), { distKm: 1.3, timeSec: 780, kcal: 52 });
+}
+{
+  // Pad resets at Start, its old counters still showing when the walk began.
+  const walk = newWalk(T0, { distKm: 3.2, timeSec: 2400, kcal: 150 });
+  applyTelemetry(walk, { distKm: 0, timeSec: 0, kcal: 0 });
+  applyTelemetry(walk, { distKm: 0.2, timeSec: 120, kcal: 8 });
+  check('a pad that resets at Start counts from zero', walkTotals(walk), { distKm: 0.2, timeSec: 120, kcal: 8 });
+}
+{
+  // Missing fields leave the last known value alone.
+  const walk = newWalk(T0, {});
+  applyTelemetry(walk, { distKm: 0.5, timeSec: 300 });
+  check('a missing energy field is not read as zero', walkTotals(walk).kcal, 0);
+  applyTelemetry(walk, { kcal: 20 });
+  check('energy arriving later is used', walkTotals(walk), { distKm: 0.5, timeSec: 300, kcal: 20 });
+}
+
+{
+  const zone = { low: 110, high: 129 };
+  const walk = newWalk(T0, {});
+  addHeartRate(walk, 120, T0, zone);
+  addHeartRate(walk, 120, T0 + 1000, zone);
+  addHeartRate(walk, 140, T0 + 2000, zone);
+  addHeartRate(walk, 140, T0 + 3000, zone);
+  // 120 holds for two seconds, 140 for one: (120 + 120 + 140) / 3 = 126.7.
+  check('average heart rate is time-weighted', Math.round(walk.hr.weightedSum / walk.hr.weightMs), 127);
+  check('time in zone counts only in-zone seconds', walk.hr.zoneMs, 2000);
+  check('maximum heart rate', walk.hr.max, 140);
+  addHeartRate(walk, 125, T0 + 63000, zone);
+  check('a long dropout credits at most 5 s', walk.hr.weightMs, 8000);
+  addHeartRate(walk, 0, T0 + 64000, zone);
+  addHeartRate(walk, 125, T0 + 90000, zone);
+  check('an implausible reading breaks the series', walk.hr.weightMs, 8000);
+}
+
+{
+  const zone = { low: 110, high: 129 };
+  const walk = newWalk(T0, { distKm: 0, timeSec: 0, kcal: 0 });
+  applyTelemetry(walk, { distKm: 2.64, timeSec: 1930, kcal: 160 });
+  addHeartRate(walk, 118, T0, zone);
+  addHeartRate(walk, 118, T0 + 4000, zone);
+  const record = summarizeWalk(walk, T0 + 1930000, zone);
+  check('summary record', record, {
+    id: T0, startedAt: T0, endedAt: T0 + 1930000, durationSec: 1930, distKm: 2.64, kcal: 160,
+    avgHr: 118, maxHr: 118, hrSec: 4, zoneSec: 4, zone: { low: 110, high: 129 }, profile: null,
+  });
+  check('a real walk is saved', isWorthSaving(record), true);
+  check('a 30 s test is not saved', isWorthSaving({ ...record, durationSec: 30 }), false);
+  const noBand = summarizeWalk(newWalk(T0, {}), T0 + 120000, null);
+  check('without a band, heart-rate fields are null', [noBand.avgHr, noBand.maxHr, noBand.zoneSec], [null, null, null]);
+  check('without pad time, duration falls back to the clock', noBand.durationSec, 120);
+}
+
+{
+  const walk = newWalk(T0, { distKm: 1, timeSec: 600, kcal: 40 });
+  walk.hr.lastAt = T0;
+  const restored = parseActiveWalk(JSON.stringify(walk), T0 + 60000);
+  check('a saved walk restores', walkTotals(restored.walk), walkTotals(walk));
+  check('a recent walk is not stale', restored.stale, false);
+  check('heart-rate weighting restarts after a reload', restored.walk.hr.lastAt, null);
+  check('a walk older than 6 h is stale',
+    parseActiveWalk(JSON.stringify(walk), T0 + RESUME_MAX_AGE_MS + 1).stale, true);
+  check('corrupt storage is rejected', parseActiveWalk('{not json', T0).walk, null);
+  check('a wrong shape is rejected', parseActiveWalk(JSON.stringify({ version: 1, startedAt: T0 }), T0).walk, null);
+  check('negative counters are rejected',
+    parseActiveWalk(JSON.stringify({ ...walk, base: { distKm: -1, timeSec: 0, kcal: 0 } }), T0).walk, null);
+}
+
+{
+  const rec = (startedAt, km) => ({
+    id: startedAt, startedAt, endedAt: startedAt + 600000, durationSec: 600, distKm: km, kcal: 40,
+    avgHr: 118, maxHr: 125, hrSec: 600, zoneSec: 420, zone: { low: 110, high: 129 },
+  });
+  const good = [rec(T0, 1), rec(T0 - 86400000, 2)];
+  const stored = JSON.stringify([good[1], { junk: true }, good[0], { ...rec(T0 + 1, 1), distKm: -3 }]);
+  check('history keeps only valid records, newest first', parseHistory(stored).map((r) => r.id), [T0, T0 - 86400000]);
+  check('unreadable history is empty, not an error', parseHistory('nope'), []);
+  check('adding a record with a known id replaces it',
+    addToHistory(good, { ...rec(T0, 1), distKm: 1.5 }).map((r) => r.distKm), [1.5, 2]);
+
+  check('the week starts on Monday at local midnight', weekStart(T0), new Date(2026, 10, 30).getTime());
+  check('Sunday belongs to the week before',
+    weekStart(new Date(2026, 10, 29, 20, 0).getTime()), new Date(2026, 10, 23).getTime());
+  const week = weekSummary([rec(T0, 1.25), rec(T0 + 3600000, 2), rec(T0 - 86400000, 5)], T0 + 7200000);
+  check('a walk records its profile', summarizeWalk(newWalk(T0, {}, 'aleksandra'), T0 + 60000, null).profile,
+    'aleksandra');
+  const mixed = [{ ...rec(T0, 1), profile: 'danilo' }, { ...rec(T0 + 5, 2), profile: 'aleksandra' }, rec(T0 + 9, 3)];
+  check('history filters by profile', recordsFor(mixed, 'aleksandra', 'danilo').map((r) => r.distKm), [2]);
+  check('walks from before profiles belong to the default',
+    recordsFor(mixed, 'danilo', 'danilo').map((r) => r.distKm).sort(), [1, 3]);
+  check('the profile survives storage',
+    parseHistory(JSON.stringify(mixed)).map((r) => r.profile || null), [null, 'aleksandra', 'danilo']);
+  check('this week counts only walks since Monday', week, {
+    walks: 2, distKm: 3.25, durationSec: 1200, kcal: 80, zoneSec: 840, hrSec: 1200,
+  });
+}
 
 console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

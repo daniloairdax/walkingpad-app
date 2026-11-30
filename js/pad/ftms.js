@@ -152,6 +152,12 @@ const hex = (buffer) =>
 // when the speed changes or the pad's counters go backwards.
 const DATA_LOG_EVERY_MS = 5000;
 
+// The WP901F (FS-BT-C1, firmware 1.3.8) reports a tenth of the calories on its
+// own display: 66 kcal on the pad arrives as 6, 92 as 9 (observed 2026-11-30).
+// The display is the plausible figure, so the reported value is scaled up; it
+// therefore moves in steps of 10 kcal.
+const PAD_ENERGY_SCALE = 10;
+
 export class FtmsTreadmill {
   constructor(device, server) {
     this.id = 'ftms';
@@ -310,7 +316,9 @@ export class FtmsTreadmill {
     if (data.speedKmh !== undefined) parts.push(data.speedKmh.toFixed(2) + ' km/h');
     if (data.distanceM !== undefined) parts.push(data.distanceM + ' m');
     if (data.elapsedSec !== undefined) parts.push(data.elapsedSec + ' s');
-    if (data.energyKcal !== undefined) parts.push(data.energyKcal + ' kcal');
+    if (data.energyKcal !== undefined) {
+      parts.push(data.energyKcal * PAD_ENERGY_SCALE + ' kcal (pad sent ' + data.energyKcal + ')');
+    }
     if (data.heartRate !== undefined) parts.push(data.heartRate + ' bpm');
     if (data.truncated) parts.push('TRUNCATED');
     const now = Date.now();
@@ -330,7 +338,7 @@ export class FtmsTreadmill {
       timeSec: data.elapsedSec,
       steps: undefined, // Treadmill Data has no step field; distance is the proxy.
       heartRate: data.heartRate,
-      energyKcal: data.energyKcal,
+      energyKcal: data.energyKcal === undefined ? undefined : data.energyKcal * PAD_ENERGY_SCALE,
       raw: data,
     });
   }

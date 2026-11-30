@@ -73,7 +73,7 @@ GitHub Pages.
 
 ## Privacy
 
-The page has no backend, no analytics, no cookies. It stores only your age and sex (for the heart-rate zone), the
+The page has no backend, no analytics, no cookies. It stores only which profile is selected, the
 walk in progress and your walk history, in this browser's local storage on
 your device, and a
 Content Security Policy with `connect-src 'none'` makes it browser-enforced
@@ -104,7 +104,7 @@ regression tests against hardware rather than against assumptions.
 ## Heart-rate zone pacing
 
 Optional, off every time the app opens, and available only while a
-heart-rate band is connected. Enter age and sex and the app shows a fat-burn
+heart-rate band is connected. The selected profile's age and sex give a fat-burn
 zone of 60-70% of estimated maximum heart rate (Tanaka for men, Gulati for
 women; about 10 bpm of individual error). When switched on, it takes the
 median heart rate of the last 5 seconds. Within 10 bpm of the zone it adjusts

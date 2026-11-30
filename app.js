@@ -11,13 +11,13 @@ import { HeartRateMonitor } from './js/heartrate.js';
 import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
-  parseActiveWalk, parseHistory, addToHistory, weekSummary, IDLE_END_MS,
+  parseActiveWalk, parseHistory, addToHistory, weekSummary, recordsFor, IDLE_END_MS,
 } from './js/session.js';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b19-logs-pacing';
+const BUILD = 'b21-profiles';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];
@@ -29,7 +29,10 @@ let pad = null;
 const hrm = new HeartRateMonitor();
 // Replaced by the pad's own advertised range the moment one connects.
 const DEFAULT_RANGE = { min: 1.0, max: 6.0, step: 0.1 };
-let targetSpeed = DEFAULT_RANGE.min;
+// Every Start begins gently: on connecting and after every stop, the target
+// returns here, so no one steps back onto a belt restarting at full pace.
+const START_SPEED_KMH = 2.0;
+let targetSpeed = START_SPEED_KMH;
 // What the pad's telemetry says: moving or not. Drives pacing and writes.
 let beltRunning = false;
 
@@ -275,7 +278,10 @@ function renderPadConnection(connected) {
 const show = (value, format) => (value === undefined || value === null ? '--' : format(value));
 
 function handlePadStatus(status) {
+  const wasRunning = beltRunning;
   if (status.running !== undefined) beltRunning = status.running;
+  // However the belt stopped - app or remote - the next Start begins gently.
+  if (wasRunning && !beltRunning && !beltLooksRunning()) resetTargetForNextStart();
   $('m-speed').textContent = show(status.speedKmh, (v) => v.toFixed(1));
   lastPadValues = { distKm: status.distKm, timeSec: status.timeSec, kcal: status.energyKcal };
   trackWalk(status);
@@ -295,7 +301,7 @@ async function connectPadFlow(anyDevice) {
       anyDevice,
       monitorOnly: $('pad-monitor').checked,
     });
-    targetSpeed = toGrid(pad.speedRange.min);
+    targetSpeed = toGrid(START_SPEED_KMH);
     pad.onStatus = handlePadStatus;
     pad.onDisconnect = () => { pad = null; renderPadConnection(false); };
     setBadge($('pad-proto'),
@@ -343,6 +349,7 @@ async function startBelt() {
     lastSentSpeed = null;
     await pad.start();
     startCommandAt = performance.now();
+    lastStopAt = -Infinity;
     beltRunning = true;
     if (!activeWalk) beginWalk();
     noteUserSpeedChange();
@@ -362,6 +369,7 @@ async function stopBelt() {
     beltRunning = false;
     lastSentSpeed = null;
     lastStopAt = Date.now();
+    resetTargetForNextStart();
     endWalk('stopped');
   } catch (err) {
     fail('pad', err);
@@ -373,6 +381,15 @@ $('belt-btn').addEventListener('click', () => {
   if (beltLooksRunning()) stopBelt();
   else startBelt();
 });
+
+function resetTargetForNextStart() {
+  const start = toGrid(START_SPEED_KMH);
+  if (Math.abs(targetSpeed - start) < 0.001) return;
+  cancelPendingSpeed();
+  targetSpeed = start;
+  renderSpeed();
+  log('ui', 'target back to ' + start.toFixed(1) + ' km/h for the next start');
+}
 
 function renderSpeed() {
   const { min, max } = range();
@@ -407,7 +424,9 @@ function cancelPendingSpeed() {
 
 async function sendTargetSpeed() {
   speedSendTimer = null;
-  if (!canControl() || !beltRunning) return;
+  // Never while a stopped belt is still slowing down: it reports speed for a
+  // few seconds, and a speed command then could restart it.
+  if (!canControl() || !beltRunning || stoppedRecently()) return;
   // Re-sending a target the pad already holds buys nothing and costs a beep.
   if (lastSentSpeed !== null && Math.abs(lastSentSpeed - targetSpeed) < 0.001) {
     log('pad', 'target already ' + targetSpeed.toFixed(1) + ' km/h; no write sent');
@@ -597,7 +616,6 @@ $('explore-run').addEventListener('click', async () => {
 // use. Only the band feeds this: the pad's own heart-rate field reads 0.
 const hrReadings = [];
 const HR_KEEP_MS = 15000;
-const ZONE_STORE_KEY = 'hrZone';
 let zone = null;
 // The running timer is the single truth for "the pacer is on"; the switch
 // only mirrors it.
@@ -612,28 +630,50 @@ function noteUserSpeedChange() {
   pacerLastChange = performance.now();
 }
 
-function readZone() {
-  const age = Number($('zone-age').value);
-  const sex = $('zone-sex').value;
-  if (!sex || !Number.isInteger(age) || age < 15 || age > 100) return null;
-  return fatBurnZone(age, sex);
+// Built-in profiles: choosing one sets the age and sex the fat-burn zone is
+// calculated from, and walk history is kept per profile.
+const PROFILES = [
+  { id: 'danilo', name: 'Danilo', age: 36, sex: 'male' },
+  { id: 'aleksandra', name: 'Aleksandra', age: 29, sex: 'female' },
+];
+const DEFAULT_PROFILE = PROFILES[0];
+const PROFILE_KEY = 'profile';
+let profile = DEFAULT_PROFILE;
+
+const readZone = () => fatBurnZone(profile.age, profile.sex);
+
+// A walk belongs to the profile it started under, so the choice is locked
+// while one is in progress.
+function renderProfileLock() {
+  $('profile').disabled = !!activeWalk;
 }
 
-// Age and sex only, on this device only. The on/off switch is deliberately
-// not remembered: the pacer starts every session switched off.
-function saveZoneSettings() {
-  try {
-    localStorage.setItem(ZONE_STORE_KEY,
-      JSON.stringify({ age: $('zone-age').value, sex: $('zone-sex').value }));
-  } catch { /* storage unavailable: settings are simply not remembered */ }
+function selectProfile(next, why) {
+  profile = next;
+  $('profile').value = next.id;
+  writeStore(PROFILE_KEY, next.id);
+  log('profile', next.name + ' (' + next.age + ', ' + next.sex + ')' + (why ? ' - ' + why : ''));
+  renderZone();
+  renderHistory();
 }
 
-function loadZoneSettings() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(ZONE_STORE_KEY) || '{}');
-    if (saved.age) $('zone-age').value = saved.age;
-    if (saved.sex === 'male' || saved.sex === 'female') $('zone-sex').value = saved.sex;
-  } catch { /* corrupt or unavailable: start blank */ }
+function initProfiles() {
+  const select = $('profile');
+  for (const p of PROFILES) {
+    const option = document.createElement('option');
+    option.value = p.id;
+    option.textContent = p.name;
+    select.append(option);
+  }
+  const saved = readStore(PROFILE_KEY);
+  profile = PROFILES.find((p) => p.id === saved) || DEFAULT_PROFILE;
+  select.value = profile.id;
+  // Age and sex used to be typed in; the profile replaces them.
+  removeStore('hrZone');
+  select.addEventListener('change', () => {
+    const next = PROFILES.find((p) => p.id === select.value);
+    if (next) selectProfile(next, 'chosen');
+  });
 }
 
 // Full status in the settings drawer; the same text on the walk screen while
@@ -725,10 +765,8 @@ function renderZone() {
     log('zone', 'fat-burn zone ' + zoneKey);
     loggedZone = zoneKey;
   }
-  $('zone-text').textContent = zone
-    ? 'Fat-burn zone ' + zone.low + '–' + zone.high + ' bpm (60–70% of an estimated maximum of ' +
-      zone.max + ').'
-    : 'Enter your age and sex to calculate your zone.';
+  $('zone-text').textContent = profile.name + ' (' + profile.age + ', ' + profile.sex + '): fat-burn zone ' +
+    zone.low + '–' + zone.high + ' bpm, 60–70% of an estimated maximum of ' + zone.max + '.';
   const last = hrReadings.length ? hrReadings[hrReadings.length - 1].bpm : undefined;
   renderHrZone(last);
   syncPacerAvailability();
@@ -785,7 +823,7 @@ function evaluatePacer() {
     maxSpeed: range().max,
     low: zone.low,
     high: zone.high,
-    beltRunning,
+    beltRunning: beltRunning && !stoppedRecently(),
   });
   if (decision.action !== 'none') {
     const next = toGrid(decision.target);
@@ -826,8 +864,6 @@ function setPacerEnabled(on, reason) {
   }
 }
 
-$('zone-age').addEventListener('input', () => { saveZoneSettings(); renderZone(); });
-$('zone-sex').addEventListener('change', () => { saveZoneSettings(); renderZone(); });
 $('zone-on').addEventListener('change', () => {
   setPacerEnabled($('zone-on').checked);
   syncPacerAvailability();
@@ -837,7 +873,6 @@ function initPacer() {
   // Browsers can restore a ticked switch on reload; the pacer must never
   // look switched on while its timer is not running.
   $('zone-on').checked = false;
-  loadZoneSettings();
   renderZone();
 }
 
@@ -858,6 +893,7 @@ let walkSaveTimer = null;
 // that must not read as a new walk started from the remote.
 const STOP_SETTLE_MS = 15000;
 let lastStopAt = -Infinity;
+const stoppedRecently = () => Date.now() - lastStopAt < STOP_SETTLE_MS;
 const WALK_LOG_EVERY_MS = 30000;
 let lastWalkLogAt = 0;
 let history = [];
@@ -917,7 +953,8 @@ function startWalkSaving() {
 }
 
 function beginWalk() {
-  activeWalk = newWalk(Date.now(), lastPadValues);
+  activeWalk = newWalk(Date.now(), lastPadValues, profile.id);
+  renderProfileLock();
   lastMovingAt = Date.now();
   lastRecord = null;
   $('last-walk').hidden = true;
@@ -930,6 +967,7 @@ function endWalk(reason) {
   if (!activeWalk) return;
   const record = summarizeWalk(activeWalk, Date.now(), zone);
   activeWalk = null;
+  renderProfileLock();
   if (walkSaveTimer !== null) {
     clearInterval(walkSaveTimer);
     walkSaveTimer = null;
@@ -999,6 +1037,10 @@ function restoreWalk() {
     return;
   }
   activeWalk = walk;
+  renderProfileLock();
+  // A restored walk brings its own profile back with it.
+  const owner = PROFILES.find((p) => p.id === walk.profile);
+  if (owner && owner !== profile) selectProfile(owner, 'restored walk belongs to this profile');
   if (stale) {
     endWalk('restored after more than six hours');
     return;
@@ -1018,7 +1060,8 @@ function restoreWalk() {
 }
 
 function renderHistory() {
-  const week = weekSummary(history, Date.now());
+  const mine = recordsFor(history, profile.id, DEFAULT_PROFILE.id);
+  const week = weekSummary(mine, Date.now());
   $('week-walks').textContent = String(week.walks);
   $('week-km').textContent = week.distKm.toFixed(1);
   $('week-time').textContent = formatDuration(week.durationSec);
@@ -1027,11 +1070,11 @@ function renderHistory() {
     ? formatDuration(week.zoneSec) + ' in your fat-burn zone (' +
       Math.round((week.zoneSec * 100) / week.hrSec) + '% of the time your heart rate was measured).'
     : '';
-  setBadge($('history-count'), String(history.length));
+  setBadge($('history-count'), String(mine.length));
 
   const list = $('history-list');
   list.textContent = '';
-  for (const record of history) {
+  for (const record of mine) {
     const started = new Date(record.startedAt);
     const when = document.createElement('b');
     when.textContent = started.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) +
@@ -1055,18 +1098,19 @@ function renderHistory() {
     item.append(top, sub);
     list.append(item);
   }
-  $('history-empty').hidden = history.length > 0;
-  $('history-clear').disabled = history.length === 0;
+  $('history-empty').hidden = mine.length > 0;
+  $('history-clear').disabled = mine.length === 0;
 }
 
 $('resume-end').addEventListener('click', () => endWalk('ended after restore'));
 $('last-walk').addEventListener('click', () => showPanel('history'));
 $('history-clear').addEventListener('click', () => {
-  if (!confirm('Delete all ' + history.length + ' saved walks? This cannot be undone.')) return;
-  history = [];
-  removeStore(HISTORY_KEY);
+  const mine = recordsFor(history, profile.id, DEFAULT_PROFILE.id);
+  if (!confirm('Delete all ' + mine.length + ' of ' + profile.name + "'s saved walks? This cannot be undone.")) return;
+  history = history.filter((r) => !mine.includes(r));
+  writeStore(HISTORY_KEY, JSON.stringify(history));
   renderHistory();
-  log('walk', 'history deleted');
+  log('walk', profile.name + "'s history deleted");
 });
 
 // Save on the way out: iOS freezes or reloads a hidden page without warning.
@@ -1127,6 +1171,7 @@ renderClock();
 setInterval(renderClock, 15000);
 renderPadConnection(false);
 renderHrConnection(false);
+initProfiles();
 initPacer();
 initSessions();
 log('ui', 'ready');

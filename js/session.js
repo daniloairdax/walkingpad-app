@@ -30,14 +30,18 @@ const zeros = () => ({ distKm: 0, timeSec: 0, kcal: 0 });
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const nonNegative = (value) => finite(value) && value >= 0;
 
-/** Starts a walk at `startedAt`, offset by the pad counters known right now. */
-export function newWalk(startedAt, padValues = {}) {
+/**
+ * Starts a walk at `startedAt` for `profile` (an id, or null), offset by the
+ * pad counters known right now.
+ */
+export function newWalk(startedAt, padValues = {}, profile = null) {
   const at = zeros();
   for (const f of FIELDS) if (nonNegative(padValues[f])) at[f] = padValues[f];
   return {
     version: 1,
     startedAt,
     savedAt: startedAt,
+    profile,
     base: zeros(),
     offset: { ...at },
     last: { ...at },
@@ -109,6 +113,7 @@ export function summarizeWalk(walk, endedAt, zone) {
     hrSec: Math.round(hr.weightMs / 1000),
     zoneSec: zone && hr.weightMs > 0 ? Math.round(hr.zoneMs / 1000) : null,
     zone: zone ? { low: zone.low, high: zone.high } : null,
+    profile: typeof walk.profile === 'string' ? walk.profile : null,
   };
 }
 
@@ -144,7 +149,8 @@ const optionalNumber = (value) => value === null || finite(value);
 function isRecord(r) {
   return !!r && finite(r.id) && finite(r.startedAt) && finite(r.endedAt) &&
     nonNegative(r.durationSec) && nonNegative(r.distKm) && nonNegative(r.kcal) &&
-    optionalNumber(r.avgHr) && optionalNumber(r.maxHr) && optionalNumber(r.zoneSec);
+    optionalNumber(r.avgHr) && optionalNumber(r.maxHr) && optionalNumber(r.zoneSec) &&
+    (r.profile === undefined || r.profile === null || typeof r.profile === 'string');
 }
 
 /** Reads saved history, keeping only well-formed records, newest first. */
@@ -166,6 +172,13 @@ export function addToHistory(history, record) {
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, HISTORY_LIMIT);
 }
+
+/**
+ * The walks belonging to `profileId`. Walks saved before profiles existed
+ * have none and belong to the default profile.
+ */
+export const recordsFor = (history, profileId, defaultId) =>
+  history.filter((r) => (r.profile || defaultId) === profileId);
 
 /** Local midnight on the Monday of the week containing `now`. */
 export function weekStart(now) {

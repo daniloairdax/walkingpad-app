@@ -29,6 +29,8 @@
     <span id="hr-tag" class="tag"></span>
   </button>
   <div class="spacer"></div>
+  <select id="profile" class="profile-select" aria-label="Profile"></select>
+  <div class="spacer"></div>
   <div id="clock" class="clock">--:--</div>
   <button id="menu-btn" class="icon-btn" type="button" aria-label="Settings"
     aria-expanded="false" aria-controls="nav-drawer">
@@ -79,21 +81,6 @@
         connected with control (not Quiet mode). If the band disconnects,
         pacing switches itself off. It is off each time you open the app.
       </p>
-    </div>
-    <div class="row zone-inputs">
-      <label class="field-inline">
-        <span>Age</span>
-        <input id="zone-age" type="number" inputmode="numeric" min="15" max="100" step="1"
-          placeholder="e.g. 35" />
-      </label>
-      <label class="field-inline">
-        <span>Sex</span>
-        <select id="zone-sex">
-          <option value="">Choose…</option>
-          <option value="male">Male</option>
-          <option value="female">Female</option>
-        </select>
-      </label>
     </div>
     <p id="zone-text" class="hint"></p>
     <p id="zone-status" class="zone-status"></p>
@@ -204,19 +191,22 @@
 
     <p id="pacer-line" class="pacer-line" hidden></p>
 
-    <div class="speedctl">
-      <button id="speed-down" class="ctl step" type="button" disabled aria-label="Slower by 0.5 km/h">−</button>
+    <div class="presets">
       <button class="ctl preset" type="button" data-speed="4" disabled>4</button>
       <button class="ctl preset" type="button" data-speed="5" disabled>5</button>
       <button class="ctl preset" type="button" data-speed="6" disabled>6</button>
-      <button id="speed-up" class="ctl step" type="button" disabled aria-label="Faster by 0.5 km/h">+</button>
+      <button class="ctl preset" type="button" data-speed="7" disabled>7</button>
     </div>
 
-    <button id="belt-btn" class="start" type="button" disabled aria-label="Start the belt">
-      <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
-      <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-      <span id="belt-label">Start</span>
-    </button>
+    <div class="belt-row">
+      <button id="speed-down" class="ctl step" type="button" disabled aria-label="Slower by 0.5 km/h">−</button>
+      <button id="belt-btn" class="start" type="button" disabled aria-label="Start the belt">
+        <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        <span id="belt-label">Start</span>
+      </button>
+      <button id="speed-up" class="ctl step" type="button" disabled aria-label="Faster by 0.5 km/h">+</button>
+    </div>
 
     <button id="last-walk" class="last-walk" type="button" hidden></button>
   </section>
