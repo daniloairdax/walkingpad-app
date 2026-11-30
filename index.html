@@ -19,15 +19,21 @@
 <body>
 
 <header class="topbar">
+  <button id="menu-btn" class="menu-btn" type="button" aria-label="Menu"
+    aria-expanded="false" aria-controls="nav-drawer">
+    <span class="menu-icon" aria-hidden="true"></span>
+  </button>
   <h1>WalkingPad Console</h1>
-  <span id="build-tag" class="build-tag"></span>
   <span id="env-badge" class="badge badge-warn">checking…</span>
 </header>
 
-<nav class="tabs" role="tablist">
-  <button class="tab is-active" data-tab="walk" role="tab">Walk</button>
-  <button class="tab" data-tab="explore" role="tab">Explore</button>
-  <button class="tab" data-tab="log" role="tab">Log</button>
+<div id="drawer-backdrop" class="drawer-backdrop"></div>
+<nav id="nav-drawer" class="drawer" aria-label="Sections">
+  <div class="drawer-title">WalkingPad Console</div>
+  <button class="nav-item is-active" type="button" data-panel="walk" aria-current="page">Walk</button>
+  <button class="nav-item" type="button" data-panel="explore">Explore</button>
+  <button class="nav-item" type="button" data-panel="log">Log</button>
+  <div class="drawer-foot">build <span id="build-tag"></span></div>
 </nav>
 
 <main>

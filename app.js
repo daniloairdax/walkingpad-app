@@ -12,7 +12,7 @@ import { HeartRateMonitor } from './js/heartrate.js';
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b13-help-rows';
+const BUILD = 'b14-menu';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.btn-preset')];
@@ -49,15 +49,43 @@ const escapeHtml = (text) =>
 
 /* ── chrome ───────────────────────────────────────────── */
 
-for (const tab of document.querySelectorAll('.tab')) {
-  tab.addEventListener('click', () => {
-    const name = tab.dataset.tab;
-    for (const t of document.querySelectorAll('.tab')) t.classList.toggle('is-active', t === tab);
-    for (const p of document.querySelectorAll('.panel')) {
-      p.classList.toggle('is-active', p.dataset.panel === name);
-    }
+const menuBtn = $('menu-btn');
+const navItems = [...document.querySelectorAll('.nav-item')];
+const isNavOpen = () => document.body.classList.contains('nav-open');
+
+function setNavOpen(open) {
+  document.body.classList.toggle('nav-open', open);
+  menuBtn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    (navItems.find((item) => item.classList.contains('is-active')) || navItems[0]).focus();
+  } else {
+    menuBtn.focus();
+  }
+}
+
+function showPanel(name) {
+  for (const item of navItems) {
+    const current = item.dataset.panel === name;
+    item.classList.toggle('is-active', current);
+    if (current) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  for (const panel of document.querySelectorAll('.panel')) {
+    panel.classList.toggle('is-active', panel.dataset.panel === name);
+  }
+}
+
+menuBtn.addEventListener('click', () => setNavOpen(!isNavOpen()));
+$('drawer-backdrop').addEventListener('click', () => setNavOpen(false));
+for (const item of navItems) {
+  item.addEventListener('click', () => {
+    showPanel(item.dataset.panel);
+    setNavOpen(false);
   });
 }
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && isNavOpen()) setNavOpen(false);
+});
 
 function setBadge(el, text, kind) {
   el.textContent = text;
