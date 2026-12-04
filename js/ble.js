@@ -1,7 +1,7 @@
 // Web Bluetooth helpers: UUID normalisation, byte formatting, and the GATT
 // probe behind the Explore tab.
 
-import { log } from './log.js?v=b25-fine-steps';
+import { log } from './log.js?v=b26-wide-start';
 
 export const hasWebBluetooth = () =>
   typeof navigator !== 'undefined' && !!navigator.bluetooth;

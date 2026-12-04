@@ -69,7 +69,7 @@ body::after { z-index: -1; background: linear-gradient(180deg, rgba(8, 11, 16, 0
   padding: 8px 30px 8px 14px;
   border: 1px solid var(--glass-line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08)
+  background: rgba(24, 29, 38, 0.92)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a3abb8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     no-repeat right 11px center / 11px;
   color: var(--text);
@@ -106,7 +106,7 @@ body::after { z-index: -1; background: linear-gradient(180deg, rgba(8, 11, 16, 0
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(24, 29, 38, 0.92);
   color: var(--muted);
   cursor: pointer;
 }
@@ -286,48 +286,62 @@ main { padding: 4px 14px 32px; max-width: 620px; margin: 0 auto; }
 
 /* Both control rows span the full width, like the header. */
 .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; }
+/* Near-solid, not glass: the controls sit over a moving scene and must stand
+   clearly off it. No backdrop blur - blurring an animated background is
+   recomputed every frame and costs battery. */
 .ctl {
   height: 48px;
-  border: 1px solid var(--glass-line);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(24, 29, 38, 0.94);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   color: var(--text);
   font: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.ctl:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Disabled dims the label only; the button stays solid over the scene. */
+.ctl:disabled { color: rgba(238, 241, 245, 0.32); box-shadow: none; cursor: not-allowed; }
 .ctl.preset { min-width: 0; height: 80px; border-radius: 20px; font-size: 32px; }
-.belt-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; width: 100%; }
-.ctl.step { width: 100%; height: 112px; border-radius: 26px; font-size: 48px; line-height: 1; }
+.step-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+.ctl.step {
+  width: 100%;
+  height: clamp(76px, 13vh, 140px);
+  height: clamp(76px, 13dvh, 140px);
+  border-radius: 26px;
+  font-size: 54px;
+  line-height: 1;
+}
 .ctl.preset.is-active:not(:disabled) { border-color: var(--go); color: #9be7a8; }
 
 /* Start / Stop: green when idle, red while the belt runs. */
+/* Start / Stop: one wide button across the row - green when idle, red while
+   the belt runs. Heights follow the screen so a Pro Max fills its extra space
+   and a smaller phone still fits without scrolling. */
 .start {
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 2px;
-  width: 172px;
-  height: 172px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  height: clamp(90px, 18vh, 180px);
+  height: clamp(90px, 18dvh, 180px);
   border: 0;
-  border-radius: 50%;
+  border-radius: 28px;
   color: #fff;
-  font: 800 23px var(--font);
-  letter-spacing: 0.06em;
+  font: 800 30px var(--font);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
-  background: radial-gradient(circle at 35% 28%, #63d873, var(--go) 48%, var(--go-dark));
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 -6px 14px rgba(0, 0, 0, 0.25),
-    0 0 0 6px rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, #5fd36f, var(--go) 55%, var(--go-dark));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 -6px 14px rgba(0, 0, 0, 0.22),
+    0 0 0 4px rgba(255, 255, 255, 0.07);
 }
-.start svg { width: 34%; height: auto; }
-.start:active:not(:disabled) { transform: scale(0.97); }
-.start.is-running {
-  background: radial-gradient(circle at 35% 28%, #ff808a, var(--stop) 48%, var(--stop-dark));
-}
-.start:disabled { filter: grayscale(1) brightness(0.55); cursor: not-allowed; }
+.start svg { flex: none; width: 40px; height: 40px; }
+.start:active:not(:disabled) { transform: scale(0.985); }
+.start.is-running { background: linear-gradient(180deg, #f2606d, var(--stop) 55%, var(--stop-dark)); }
+.start:disabled { filter: grayscale(1) brightness(0.75); cursor: not-allowed; }
 .ic-stop { display: none; }
 .start.is-running .ic-play { display: none; }
 .start.is-running .ic-stop { display: block; }
@@ -342,12 +356,13 @@ main { padding: 4px 14px 32px; max-width: 620px; margin: 0 auto; }
     justify-items: center;
   }
   #env-warning, #resume-banner { grid-column: 1 / -1; }
-  .gauge { grid-row: span 5; width: min(62vh, 250px); }
+  .gauge { grid-row: span 6; width: min(62vh, 250px); }
   .gauge .num { font-size: 62px; }
-  .presets, .belt-row { justify-self: stretch; }
+  .presets, .start, .step-row { justify-self: stretch; }
   .ctl.preset { height: 62px; font-size: 26px; }
-  .ctl.step { height: 92px; font-size: 40px; }
-  .start { width: 132px; height: 132px; font-size: 18px; }
+  .ctl.step { height: 60px; font-size: 36px; }
+  .start { height: 68px; font-size: 22px; }
+  .start svg { width: 28px; height: 28px; }
   .pacer-line { margin: 0; }
 }
 

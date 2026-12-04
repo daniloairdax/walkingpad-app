@@ -1,24 +1,24 @@
 // UI wiring. All Bluetooth behaviour lives in js/*; this file only reacts to
 // taps and renders state.
 
-import { log, onLogChange, logText, logSize, clearLog } from './js/log.js?v=b25-fine-steps';
+import { log, onLogChange, logText, logSize, clearLog } from './js/log.js?v=b26-wide-start';
 import {
   hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES, shortUuid,
   canonicalUuid,
-} from './js/ble.js?v=b25-fine-steps';
-import { connectPad } from './js/pad/index.js?v=b25-fine-steps';
-import { createTrailScene } from './js/scene-coast.js?v=b25-fine-steps';
-import { HeartRateMonitor } from './js/heartrate.js?v=b25-fine-steps';
-import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js?v=b25-fine-steps';
+} from './js/ble.js?v=b26-wide-start';
+import { connectPad } from './js/pad/index.js?v=b26-wide-start';
+import { createTrailScene } from './js/scene-coast.js?v=b26-wide-start';
+import { HeartRateMonitor } from './js/heartrate.js?v=b26-wide-start';
+import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js?v=b26-wide-start';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
   parseActiveWalk, parseHistory, addToHistory, weekSummary, recordsFor, IDLE_END_MS,
-} from './js/session.js?v=b25-fine-steps';
+} from './js/session.js?v=b26-wide-start';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b25-fine-steps';
+const BUILD = 'b26-wide-start';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];
