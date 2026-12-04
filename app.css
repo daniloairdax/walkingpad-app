@@ -334,13 +334,18 @@ main { padding: 4px 14px 32px; max-width: 620px; margin: 0 auto; }
   letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
-  background: linear-gradient(180deg, #5fd36f, var(--go) 55%, var(--go-dark));
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 -6px 14px rgba(0, 0, 0, 0.22),
+  /* Semi-transparent so the scenery shows through; the label keeps a soft
+     shadow so it stays crisp over the moving background. */
+  background: linear-gradient(180deg, rgba(95, 211, 111, 0.72), rgba(47, 179, 74, 0.64) 55%, rgba(29, 138, 54, 0.72));
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35), inset 0 -6px 14px rgba(0, 0, 0, 0.18),
     0 0 0 4px rgba(255, 255, 255, 0.07);
 }
 .start svg { flex: none; width: 40px; height: 40px; }
 .start:active:not(:disabled) { transform: scale(0.985); }
-.start.is-running { background: linear-gradient(180deg, #f2606d, var(--stop) 55%, var(--stop-dark)); }
+.start.is-running {
+  background: linear-gradient(180deg, rgba(242, 96, 109, 0.72), rgba(224, 67, 82, 0.64) 55%, rgba(176, 45, 58, 0.72));
+}
 .start:disabled { filter: grayscale(1) brightness(0.75); cursor: not-allowed; }
 .ic-stop { display: none; }
 .start.is-running .ic-play { display: none; }
