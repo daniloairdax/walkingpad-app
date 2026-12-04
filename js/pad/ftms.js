@@ -7,7 +7,7 @@
 // This is the Bluetooth SIG standard profile, so every byte here comes from
 // the published FTMS spec rather than from reverse engineering.
 
-import { log } from '../log.js?v=b23-big-controls';
+import { log } from '../log.js?v=b25-fine-steps';
 
 export const FTMS_SERVICE = '00001826-0000-1000-8000-00805f9b34fb';
 const MACHINE_FEATURE = '00002acc-0000-1000-8000-00805f9b34fb';

@@ -6,9 +6,9 @@
 // a second control path with reverse-engineered bytes would be a liability
 // rather than a feature.
 
-import { log } from '../log.js?v=b23-big-controls';
-import { connectAndDiscover } from '../ble.js?v=b23-big-controls';
-import { FtmsTreadmill, FTMS_SERVICE } from './ftms.js?v=b23-big-controls';
+import { log } from '../log.js?v=b25-fine-steps';
+import { connectAndDiscover } from '../ble.js?v=b25-fine-steps';
+import { FtmsTreadmill, FTMS_SERVICE } from './ftms.js?v=b25-fine-steps';
 
 const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 const DEVICE_INFO_SERVICE = '0000180a-0000-1000-8000-00805f9b34fb';

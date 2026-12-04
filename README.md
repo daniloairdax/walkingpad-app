@@ -71,6 +71,17 @@ GitHub Pages.
 3. Repo → Settings → Pages → Source: `main`, folder `/ (root)`.
 4. Open `https://<user>.github.io/walkingpad-app/` **in Bluefy**.
 
+## Home-screen shortcut on iPhone
+
+Safari's "Add to Home Screen" opens the page in a mode without Bluetooth, so
+use Bluefy's link scheme instead: replace `https://` with `bluefy://`.
+
+1. Shortcuts app → **+** → Add Action → **Open URLs**
+2. URL: `bluefy://daniloairdax.github.io/walkingpad-app/`
+3. Rename it, then share icon → **Add to Home Screen**
+
+One tap then opens the app directly in Bluefy (confirmed on Bluefy 3.9.3).
+
 ## Privacy
 
 The page has no backend, no analytics, no cookies. It stores only which profile is selected, the

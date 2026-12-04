@@ -14,9 +14,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>WalkingPad Console</title>
 <link rel="manifest" href="manifest.webmanifest" />
-<link rel="stylesheet" href="app.css?v=b23-big-controls" />
+<link rel="stylesheet" href="app.css?v=b25-fine-steps" />
 </head>
 <body>
+
+<!-- Moving coastal-boardwalk scenery, drawn in code behind everything. -->
+<canvas id="scene" class="scene" aria-hidden="true"></canvas>
 
 <header class="bar">
   <!-- Device icons: tap to connect; tap again to disconnect. The ring shows
@@ -199,13 +202,13 @@
     </div>
 
     <div class="belt-row">
-      <button id="speed-down" class="ctl step" type="button" disabled aria-label="Slower by 0.5 km/h">−</button>
+      <button id="speed-down" class="ctl step" type="button" disabled aria-label="Slower by 0.1 km/h">−</button>
       <button id="belt-btn" class="start" type="button" disabled aria-label="Start the belt">
         <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
         <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
         <span id="belt-label">Start</span>
       </button>
-      <button id="speed-up" class="ctl step" type="button" disabled aria-label="Faster by 0.5 km/h">+</button>
+      <button id="speed-up" class="ctl step" type="button" disabled aria-label="Faster by 0.1 km/h">+</button>
     </div>
 
     <button id="last-walk" class="last-walk" type="button" hidden></button>
@@ -292,6 +295,6 @@
      whole new set of addresses: a phone can never combine a fresh app.js
      with an old cached module, which stops the app from starting at all.
      The tests fail if any reference is missing the id or carries another. -->
-<script type="module" src="app.js?v=b23-big-controls"></script>
+<script type="module" src="app.js?v=b25-fine-steps"></script>
 </body>
 </html>

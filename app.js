@@ -1,23 +1,24 @@
 // UI wiring. All Bluetooth behaviour lives in js/*; this file only reacts to
 // taps and renders state.
 
-import { log, onLogChange, logText, logSize, clearLog } from './js/log.js?v=b23-big-controls';
+import { log, onLogChange, logText, logSize, clearLog } from './js/log.js?v=b25-fine-steps';
 import {
   hasWebBluetooth, probeDevice, parseCandidates, DEFAULT_CANDIDATES, shortUuid,
   canonicalUuid,
-} from './js/ble.js?v=b23-big-controls';
-import { connectPad } from './js/pad/index.js?v=b23-big-controls';
-import { HeartRateMonitor } from './js/heartrate.js?v=b23-big-controls';
-import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js?v=b23-big-controls';
+} from './js/ble.js?v=b25-fine-steps';
+import { connectPad } from './js/pad/index.js?v=b25-fine-steps';
+import { createTrailScene } from './js/scene-coast.js?v=b25-fine-steps';
+import { HeartRateMonitor } from './js/heartrate.js?v=b25-fine-steps';
+import { fatBurnZone, decideZoneSpeed, PACER } from './js/hrzone.js?v=b25-fine-steps';
 import {
   newWalk, applyTelemetry, walkTotals, addHeartRate, summarizeWalk, isWorthSaving,
   parseActiveWalk, parseHistory, addToHistory, weekSummary, recordsFor, IDLE_END_MS,
-} from './js/session.js?v=b23-big-controls';
+} from './js/session.js?v=b25-fine-steps';
 
 // Bump on every deploy. GitHub Pages caches for several minutes, so without a
 // visible marker there is no way to tell a failed fix from a stale copy - which
 // has already cost one debugging round trip.
-const BUILD = 'b23-big-controls';
+const BUILD = 'b25-fine-steps';
 
 const $ = (id) => document.getElementById(id);
 const presetButtons = [...document.querySelectorAll('.preset')];
@@ -169,6 +170,23 @@ if (BLE) {
     '; timezone ' + Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
+/* ── scenery ──────────────────────────────────────────── */
+
+// The boardwalk moves at the pad's reported speed: still while the belt is
+// stopped or no pad is connected, easing with the belt in between. With
+// Reduce Motion set, it stays a still picture.
+const scene = createTrailScene($('scene'));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let sceneSpeed = 0;
+
+function setSceneSpeed(kmh) {
+  sceneSpeed = kmh > 0 ? kmh : 0;
+  scene.setSpeed(reduceMotion.matches ? 0 : sceneSpeed);
+}
+
+reduceMotion.addEventListener('change', () => setSceneSpeed(sceneSpeed));
+scene.start();
+
 /* ── clock ────────────────────────────────────────────── */
 
 function renderClock() {
@@ -268,6 +286,7 @@ function renderPadConnection(connected) {
     startCommandAt = -Infinity;
     setBadge($('pad-proto'), 'not connected');
     $('m-speed').textContent = '--';
+    setSceneSpeed(0);
     lastPadValues = {};
     renderTotals();
   }
@@ -283,6 +302,7 @@ function handlePadStatus(status) {
   // However the belt stopped - app or remote - the next Start begins gently.
   if (wasRunning && !beltRunning && !beltLooksRunning()) resetTargetForNextStart();
   $('m-speed').textContent = show(status.speedKmh, (v) => v.toFixed(1));
+  setSceneSpeed(status.speedKmh);
   lastPadValues = { distKm: status.distKm, timeSec: status.timeSec, kcal: status.energyKcal };
   trackWalk(status);
   renderTotals();
@@ -410,7 +430,7 @@ function renderSpeed() {
 }
 
 // The pad beeps once per accepted command, so every write we avoid is a beep
-// the user does not hear. Tapping +0.5 four times should be one write of the
+// the user does not hear. Tapping +0.1 four times should be one write of the
 // final value, not four writes on the way there.
 const SPEED_DEBOUNCE_MS = 600;
 let speedSendTimer = null;
@@ -464,8 +484,9 @@ function choosePreset(kmh) {
   sendTargetSpeed();
 }
 
-$('speed-up').addEventListener('click', () => nudgeSpeed(0.5));
-$('speed-down').addEventListener('click', () => nudgeSpeed(-0.5));
+// Fine adjustment: 0.1 km/h per tap, the pad's own speed increment.
+$('speed-up').addEventListener('click', () => nudgeSpeed(0.1));
+$('speed-down').addEventListener('click', () => nudgeSpeed(-0.1));
 for (const btn of presetButtons) {
   btn.addEventListener('click', () => choosePreset(Number(btn.dataset.speed)));
 }
